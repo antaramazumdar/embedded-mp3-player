@@ -225,6 +225,7 @@ mp3p_result_t MP3P_PlayFile(const TCHAR *path)
   uint8_t halvesToFinish = 2;
 
   while (halvesToFinish > 0) {
+	MP3P_Tick();
     if (stopRequested) { result = MP3P_STOPPED; break; }
     if (navRequest)    { result = MP3P_SKIPPED; break; }
 
@@ -322,3 +323,4 @@ int MP3P_GetTrackPath(const TCHAR *dir, uint32_t index, TCHAR *out)
 {
   return scan_folder(dir, (int)index, out) == 1;
 }
+__attribute__((weak)) void MP3P_Tick(void) {}

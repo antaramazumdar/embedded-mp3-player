@@ -3,3 +3,5 @@
 ../Core/Src/stm32f4xx_hal_msp.c:166:6:HAL_I2S_MspDeInit	16	static
 ../Core/Src/stm32f4xx_hal_msp.c:198:6:HAL_SD_MspInit	144	static
 ../Core/Src/stm32f4xx_hal_msp.c:320:6:HAL_SD_MspDeInit	16	static
+../Core/Src/stm32f4xx_hal_msp.c:363:6:HAL_TIM_Encoder_MspInit	48	static
+../Core/Src/stm32f4xx_hal_msp.c:400:6:HAL_TIM_Encoder_MspDeInit	16	static
