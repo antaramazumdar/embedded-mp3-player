@@ -1,0 +1,3 @@
+../Middlewares/Third_Party/Helix/real/imdct.c:133:13:WinPrevious	3
+../Middlewares/Third_Party/Helix/real/imdct.c:186:12:FreqInvertRescale	12
+../Middlewares/Third_Party/Helix/real/imdct.c:722:5:xmp3_IMDCT	36

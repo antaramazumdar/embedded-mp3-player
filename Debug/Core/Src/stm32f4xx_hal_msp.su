@@ -1,0 +1,5 @@
+../Core/Src/stm32f4xx_hal_msp.c:67:6:HAL_MspInit	16	static
+../Core/Src/stm32f4xx_hal_msp.c:92:6:HAL_I2S_MspInit	136	static
+../Core/Src/stm32f4xx_hal_msp.c:166:6:HAL_I2S_MspDeInit	16	static
+../Core/Src/stm32f4xx_hal_msp.c:198:6:HAL_SD_MspInit	144	static
+../Core/Src/stm32f4xx_hal_msp.c:320:6:HAL_SD_MspDeInit	16	static

@@ -1,0 +1,6 @@
+../Middlewares/Third_Party/Helix/real/bitstream.c:60:6:xmp3_SetBitstreamPointer	1
+../Middlewares/Third_Party/Helix/real/bitstream.c:129:14:xmp3_GetBits	5
+../Middlewares/Third_Party/Helix/real/bitstream.c:165:5:xmp3_CalcBitsUsed	1
+../Middlewares/Third_Party/Helix/real/bitstream.c:188:5:xmp3_CheckPadBit	3
+../Middlewares/Third_Party/Helix/real/bitstream.c:218:5:xmp3_UnpackFrameHeader	12
+../Middlewares/Third_Party/Helix/real/bitstream.c:299:5:xmp3_UnpackSideInfo	19

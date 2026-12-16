@@ -1,0 +1,6 @@
+../Middlewares/Third_Party/Helix/mp3dec.c:67:13:MP3InitDecoder	0	static
+../Middlewares/Third_Party/Helix/mp3dec.c:88:6:MP3FreeDecoder	0	static
+../Middlewares/Third_Party/Helix/mp3dec.c:111:5:MP3FindSyncWord	0	static
+../Middlewares/Third_Party/Helix/mp3dec.c:191:6:MP3GetLastFrameInfo	4	static
+../Middlewares/Third_Party/Helix/mp3dec.c:228:5:MP3GetNextFrameInfo	16	static
+../Middlewares/Third_Party/Helix/mp3dec.c:287:5:MP3Decode	72	static

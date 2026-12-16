@@ -1,0 +1,3 @@
+../Middlewares/Third_Party/Helix/real/stproc.c:64:6:xmp3_MidSideProc	3
+../Middlewares/Third_Party/Helix/real/stproc.c:106:6:xmp3_IntensityProcMPEG1	20
+../Middlewares/Third_Party/Helix/real/stproc.c:212:6:xmp3_IntensityProcMPEG2	18
