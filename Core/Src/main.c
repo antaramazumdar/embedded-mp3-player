@@ -61,6 +61,8 @@
 I2S_HandleTypeDef hi2s2;
 DMA_HandleTypeDef hdma_spi2_tx;
 
+IWDG_HandleTypeDef hiwdg;
+
 SD_HandleTypeDef hsd;
 DMA_HandleTypeDef hdma_sdio_rx;
 DMA_HandleTypeDef hdma_sdio_tx;
@@ -70,11 +72,11 @@ SPI_HandleTypeDef hspi1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 
-/* Definitions for DisplayTask */
-osThreadId_t DisplayTaskHandle;
-const osThreadAttr_t DisplayTask_attributes = {
-  .name = "DisplayTask",
-  .stack_size = 1024 * 4,
+/* Definitions for defaultTask */
+osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for PlayerTask */
@@ -88,7 +90,7 @@ const osThreadAttr_t PlayerTask_attributes = {
 osThreadId_t UiTaskHandle;
 const osThreadAttr_t UiTask_attributes = {
   .name = "UiTask",
-  .stack_size = 2048 * 4,
+  .stack_size = 768 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* USER CODE BEGIN PV */
@@ -111,9 +113,10 @@ static void MX_DMA_Init(void);
 static void MX_SDIO_SD_Init(void);
 static void MX_I2S2_Init(void);
 static void MX_TIM2_Init(void);
-static void MX_SPI1_Init(void);
 static void MX_TIM3_Init(void);
-void StartDisplayTask(void *argument);
+static void MX_SPI1_Init(void);
+static void MX_IWDG_Init(void);
+void StartDefaultTask(void *argument);
 void StartPlayerTask(void *argument);
 void StartUiTask(void *argument);
 
@@ -228,8 +231,8 @@ int main(void)
   MX_FATFS_Init();
   MX_I2S2_Init();
   MX_TIM2_Init();
-  MX_SPI1_Init();
   MX_TIM3_Init();
+  MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
   HAL_NVIC_SetPriority(SDIO_IRQn,         6, 0);
     HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 6, 0);
@@ -266,8 +269,8 @@ int main(void)
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of DisplayTask */
-  DisplayTaskHandle = osThreadNew(StartDisplayTask, NULL, &DisplayTask_attributes);
+  /* creation of defaultTask */
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* creation of PlayerTask */
   PlayerTaskHandle = osThreadNew(StartPlayerTask, NULL, &PlayerTask_attributes);
@@ -282,6 +285,7 @@ int main(void)
 
   /* USER CODE BEGIN RTOS_EVENTS */
   /* add events, ... */
+  MX_IWDG_Init();
   /* USER CODE END RTOS_EVENTS */
 
   /* Start scheduler */
@@ -343,8 +347,9 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
+  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 4;
@@ -410,6 +415,34 @@ static void MX_I2S2_Init(void)
   /* USER CODE BEGIN I2S2_Init 2 */
 
   /* USER CODE END I2S2_Init 2 */
+
+}
+
+/**
+  * @brief IWDG Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_IWDG_Init(void)
+{
+
+  /* USER CODE BEGIN IWDG_Init 0 */
+
+  /* USER CODE END IWDG_Init 0 */
+
+  /* USER CODE BEGIN IWDG_Init 1 */
+
+  /* USER CODE END IWDG_Init 1 */
+  hiwdg.Instance = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_128;
+  hiwdg.Init.Reload = 999;
+  if (HAL_IWDG_Init(&hiwdg) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN IWDG_Init 2 */
+
+  /* USER CODE END IWDG_Init 2 */
 
 }
 
@@ -622,8 +655,10 @@ static void MX_GPIO_Init(void)
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOA, DISP_CS_Pin|DISP_EN_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pins : BTN_PLAY_Pin BTN_PREV_Pin BTN_NEXT_Pin PC3 */
-  GPIO_InitStruct.Pin = BTN_PLAY_Pin|BTN_PREV_Pin|BTN_NEXT_Pin|GPIO_PIN_3;
+  /*Configure GPIO pins : BTN_BACK_Pin BTN_PLAY_Pin BTN_PREV_Pin BTN_NEXT_Pin
+                           PC3 */
+  GPIO_InitStruct.Pin = BTN_BACK_Pin|BTN_PLAY_Pin|BTN_PREV_Pin|BTN_NEXT_Pin
+                          |GPIO_PIN_3;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
@@ -661,6 +696,9 @@ static void MX_GPIO_Init(void)
 
   HAL_NVIC_SetPriority(EXTI3_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(EXTI3_IRQn);
+
+  HAL_NVIC_SetPriority(EXTI15_10_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
@@ -707,14 +745,14 @@ void HAL_GPIO_EXTI_Callback(uint16_t pin)
 //}
 /* USER CODE END 4 */
 
-/* USER CODE BEGIN Header_StartDisplayTask */
+/* USER CODE BEGIN Header_StartDefaultTask */
 /**
-  * @brief  Function implementing the DisplayTask thread.
+  * @brief  Function implementing the defaultTask thread.
   * @param  argument: Not used
   * @retval None
   */
-/* USER CODE END Header_StartDisplayTask */
-__weak void StartDisplayTask(void *argument)
+/* USER CODE END Header_StartDefaultTask */
+void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
   /* Infinite loop */

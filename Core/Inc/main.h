@@ -68,6 +68,9 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define BTN_BACK_Pin GPIO_PIN_13
+#define BTN_BACK_GPIO_Port GPIOC
+#define BTN_BACK_EXTI_IRQn EXTI15_10_IRQn
 #define BTN_PLAY_Pin GPIO_PIN_0
 #define BTN_PLAY_GPIO_Port GPIOC
 #define BTN_PLAY_EXTI_IRQn EXTI0_IRQn
