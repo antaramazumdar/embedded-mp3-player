@@ -24,6 +24,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
+#include <string.h>
 #include "mp3_player.h"
 #include "display.h"
 #include "FreeRTOS.h"
@@ -132,76 +133,65 @@ static int accepted(uint8_t slot)
   last[slot] = now;
   return 1;
 }
-
-static void show_track(uint32_t index)
-{
-  static TCHAR path[300];
-  if (MP3P_GetTrackPath(SDPath, index, path))
-    printf("[%lu] %s\r\n", (unsigned long)index + 1, path);
-}
-
 static void sendCmd(player_cmd_t c, uint32_t idx)
 {
   player_msg_t m = { c, idx };
   xQueueSend(playerQ, &m, 0);
 }
 
+#define MAX_TRACKS  48      /* menu shows the first 48 files */
+#define NAME_LEN    80
+
 TaskHandle_t display_task_handle;
 
-static const char *const test_songs[] = {
-    "Wave - Antonio Carlos Jobim.mp3",
-    "Mexican Dream - Piero Piccioni.mp3",
-    "These Foolish Things - Ella Fitzgerald.mp3",
-    "Song4.mp3",
-    "Song5.mp3",
-    "Song6.mp3",
-    "Song7.mp3",
-    "Song8.mp3",
-    "Song9.mp3",
-    "Song10.mp3"
-};
+static char        trackName[MAX_TRACKS][NAME_LEN];
+static const char *trackPtr[MAX_TRACKS];
+static uint32_t    trackTotal;
 
-#define SIM_DURATION_SECONDS 184
-#define SIM_VOLUME_MAX       21
+typedef struct {
+  GUIScreen screen;
+  uint16_t  count, sel, idx;
+  uint32_t  elapsed, dur;
+  uint8_t   vol, playing;
+} ui_view_t;
 
-static void SimulationTask(void *argument)
+/* Reads the card's file names into the menu (UI task, player idle only) */
+static void loadTrackList(void)
 {
-    int32_t elapsed = 0;
-    int32_t volume = 0;
-    int32_t volume_direction = 1;
+  TCHAR path[300];
+  uint32_t n = MP3P_TrackCount(SDPath);
+  trackTotal = (n > MAX_TRACKS) ? MAX_TRACKS : n;
 
-    for (;;) {
-
-        elapsed++;
-
-        if (elapsed >= SIM_DURATION_SECONDS) {
-            elapsed = 0;
-        }
-
-        volume += volume_direction;
-
-        if (volume >= SIM_VOLUME_MAX) {
-            volume = SIM_VOLUME_MAX;
-            volume_direction = -1;
-        }
-        else if (volume <= 0) {
-            volume = 0;
-            volume_direction = 1;
-        }
-
-
-        if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
-
-            display_state.elapsed_seconds = elapsed;
-            display_state.volume = volume;
-
-            xSemaphoreGive(display_state_mutex);
-        }
-
-        xTaskNotifyGive(display_task_handle);
-
-        vTaskDelay(pdMS_TO_TICKS(500));
+  for (uint32_t i = 0; i < trackTotal; i++) {
+    trackName[i][0] = '\0';
+    if (MP3P_GetTrackPath(SDPath, i, path)) {
+      const char *name = (const char *)path;
+      for (const char *p = (const char *)path; *p; p++) {
+        if (*p == '/') name = p + 1;          /* strip the folder part */
+      }
+      strncpy(trackName[i], name, NAME_LEN - 1);
+      trackName[i][NAME_LEN - 1] = '\0';
     }
+    trackPtr[i] = trackName[i];
+  }
+}
+
+static void publishDisplay(const ui_view_t *v)
+{
+  if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
+    display_state.screen              = v->screen;
+    display_state.menu_items          = trackPtr;
+    display_state.menu_item_count     = v->count;
+    display_state.menu_selected_index = v->sel;
+    display_state.song_title          = (v->idx < v->count) ? trackPtr[v->idx] : "";
+    display_state.song_artist         = "";
+    display_state.elapsed_seconds     = v->elapsed;
+    display_state.duration_seconds    = v->dur;
+    display_state.volume              = v->vol;
+    display_state.is_playing          = v->playing;
+    xSemaphoreGive(display_state_mutex);
+  }
+  xTaskNotifyGive(display_task_handle);
 }
 
 /* USER CODE END 0 */
@@ -223,7 +213,16 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+  void Display_SelfTest(void)
+  {
+      u8g2_ClearBuffer(&u8g2);
+      u8g2_SetDrawColor(&u8g2, 1);
+      for (int y = 0; y < 240; y += 20)
+          for (int x = 0; x < 400; x += 20)
+              if (((x + y) / 20) & 1) u8g2_DrawBox(&u8g2, x, y, 20, 20);
+      u8g2_SendBuffer(&u8g2);
+  }
+  HAL_Delay(3000);
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -243,52 +242,15 @@ int main(void)
   MX_SPI1_Init();
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
-  HAL_NVIC_SetPriority(SysTick_IRQn,      0, 0);   /* HAL timing and timeouts */
-    HAL_NVIC_SetPriority(DMA1_Stream4_IRQn, 1, 0);   /* I2S audio DMA */
-    HAL_NVIC_SetPriority(SDIO_IRQn,         2, 0);   /* SD card */
-    HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 3, 0);   /* SD read DMA */
-    HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 3, 0);   /* SD write DMA */
+  HAL_NVIC_SetPriority(SDIO_IRQn,         6, 0);
+    HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 6, 0);
+    HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 6, 0);
 
-  printf("\r\nMP3 player starting\r\n");
-//  FRESULT fr = f_mount(&SDFatFS, (TCHAR const *)SDPath, 1);
-//  if (fr != FR_OK) { printf("SD mount failed: %d\r\n", fr); Error_Handler(); }
-//  if (MP3P_Init() != MP3P_OK) { printf("Decoder init failed - increase heap\r\n"); Error_Handler(); }
-//  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
-  __HAL_TIM_SET_COUNTER(&htim2, VOL_START * 4);   /* 4 counts per detent */
-  MP3P_SetVolume(VOL_START * 8);
-
-  /* Button interrupt priorities (lower number = more urgent) */
-  HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0);
-  HAL_NVIC_SetPriority(EXTI1_IRQn, 5, 0);
-  HAL_NVIC_SetPriority(EXTI2_IRQn, 5, 0);
-  HAL_NVIC_SetPriority(EXTI3_IRQn, 5, 0);
-  HAL_NVIC_SetPriority(DMA1_Stream4_IRQn, 5, 0);
-  HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 6, 0);
-  HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 6, 0);
-  HAL_NVIC_SetPriority(SDIO_IRQn, 6, 0);
-
-  Display_Init();
-
-  display_state_mutex = xSemaphoreCreateMutex();
-
-  display_state = (DisplayState) {
-	  .screen = GUI_SCREEN_PLAYBACK, // current screen
-
-	  // playback screen
-	  .song_title = "These Foolish Things Remind Me of You",
-      .song_artist = "Ella Fitzgerald",
-      .elapsed_seconds = 0,
-      .duration_seconds = 184,
-      .volume = 0,
-      .is_playing = true,
-
-	  // menu screen
-      .menu_items = test_songs,
-      .menu_item_count = sizeof(test_songs) / sizeof(test_songs[0]),
-      .menu_selected_index = 0
-  };
-
-
+    Display_Init();
+    display_state_mutex = xSemaphoreCreateMutex();
+    display_state.screen      = GUI_SCREEN_MENU;
+    display_state.menu_items  = trackPtr;
+    display_state.song_artist = "";
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -323,7 +285,7 @@ int main(void)
 
   /* USER CODE BEGIN RTOS_THREADS */
   xTaskCreate(DisplayTask, "Display", 1024, NULL, 2, &display_task_handle);
-  xTaskCreate(SimulationTask, "Simulation", 1024, NULL, 1, NULL);
+
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -516,7 +478,7 @@ static void MX_SPI1_Init(void)
   hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
   hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
   hspi1.Init.NSS = SPI_NSS_SOFT;
-  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_64;
   hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
   hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
   hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
@@ -615,7 +577,7 @@ static void MX_TIM3_Init(void)
     Error_Handler();
   }
   sConfigOC.OCMode = TIM_OCMODE_PWM1;
-  sConfigOC.Pulse = 0;
+  sConfigOC.Pulse = 5000;
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
   if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
@@ -722,6 +684,7 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 void HAL_GPIO_EXTI_Callback(uint16_t pin)
 {
+	if (uiQ == NULL) return;
   ui_event_t ev;
   switch (pin) {
     case BTN_PLAY_PAUSE: if (!accepted(0)) return; ev = EV_BTN_PLAY; break;
@@ -817,77 +780,109 @@ void StartPlayerTask(void *argument)
 void StartUiTask(void *argument)
 {
   /* USER CODE BEGIN StartUiTask */
-  /* Infinite loop */
-	  ui_event_t ev;
-	  uint32_t total = 0, cursor = 0;
-	  uint8_t playing = 0, muted = 0;
-	  int32_t volLevel = VOL_START;
+  ui_event_t ev;
+  uint32_t cursor = 0, playIdx = 0;
+  uint8_t playing = 0, paused = 0, muted = 0;
+  int32_t volLevel = VOL_START;
+  ui_view_t last;
+  memset(&last, 0, sizeof last);
 
-	  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
-	  __HAL_TIM_SET_COUNTER(&htim2, VOL_START * 4);
-	  MP3P_SetVolume(VOL_START * 8);
+  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
+  __HAL_TIM_SET_COUNTER(&htim2, VOL_START * 4);
+  MP3P_SetVolume(VOL_START * 8);
 
-	  for (;;) {
-	    if (xQueueReceive(uiQ, &ev, pdMS_TO_TICKS(20)) == pdTRUE) {
-	      switch (ev) {
-	        case EV_PLAYER_READY:
-	          total = MP3P_TrackCount(SDPath);
-	          printf("Song list (%lu files)\r\n", (unsigned long)total);
-	          show_track(cursor);
-	          break;
+  for (;;) {
+    if (xQueueReceive(uiQ, &ev, pdMS_TO_TICKS(100)) == pdTRUE) {
+      switch (ev) {
 
-	        case EV_BTN_PLAY:
-	          if (total == 0) break;
-	          if (!playing) { sendCmd(CMD_PLAY, cursor); playing = 1; }
-	          else          { sendCmd(CMD_PAUSE, 0); }
-	          break;
+        case EV_PLAYER_READY:
+          loadTrackList();
+          cursor = 0;
+          printf("Song list (%lu files)\r\n", (unsigned long)trackTotal);
+          break;
 
-	        case EV_BTN_PREV:
-	          if (playing) sendCmd(CMD_PREV, 0);
-	          else if (total) { cursor = (cursor == 0) ? total - 1 : cursor - 1; show_track(cursor); }
-	          break;
+        case EV_BTN_PLAY:
+          if (trackTotal == 0) break;
+          if (!playing) {
+            playIdx = cursor;
+            sendCmd(CMD_PLAY, cursor);
+            playing = 1;
+            paused  = 0;
+          } else {
+            sendCmd(CMD_PAUSE, 0);
+            paused = !paused;
+          }
+          break;
 
-	        case EV_BTN_NEXT:
-	          if (playing) sendCmd(CMD_NEXT, 0);
-	          else if (total) { cursor = (cursor + 1) % total; show_track(cursor); }
-	          break;
+        case EV_BTN_PREV:
+          if (playing) sendCmd(CMD_PREV, 0);
+          else if (trackTotal) cursor = (cursor == 0) ? trackTotal - 1 : cursor - 1;
+          break;
 
-	        case EV_BTN_BACK:
-	          if (playing) sendCmd(CMD_STOP, 0);
-	          break;
+        case EV_BTN_NEXT:
+          if (playing) sendCmd(CMD_NEXT, 0);
+          else if (trackTotal) cursor = (cursor + 1) % trackTotal;
+          break;
 
-	        case EV_ENC_SW:
-	          muted = !muted;
-	          MP3P_SetVolume(muted ? 0 : volLevel * 8);
-	          printf(muted ? "Muted\r\n" : "Unmuted\r\n");
-	          break;
+        case EV_BTN_BACK:
+          if (playing) sendCmd(CMD_STOP, 0);
+          break;
 
-	        case EV_PLAYER_STOPPED:
-	          playing = 0;
-	          total = MP3P_TrackCount(SDPath);     /* player is idle now, so the card is free */
-	          if (cursor >= total) cursor = 0;
-	          printf("Back to song list\r\n");
-	          show_track(cursor);
-	          break;
+        case EV_ENC_SW:
+          muted = !muted;
+          MP3P_SetVolume(muted ? 0 : volLevel * 8);
+          printf(muted ? "Muted\r\n" : "Unmuted\r\n");
+          break;
 
-	        case EV_PLAYER_ERROR:
-	          printf("SD card or decoder error\r\n");
-	          break;
-	      }
-	    }
+        case EV_PLAYER_STOPPED:
+          playing = 0;
+          paused  = 0;
+          loadTrackList();                       /* player is idle, card is free */
+          cursor = (playIdx < trackTotal) ? playIdx : 0;
+          printf("Back to song list\r\n");
+          break;
 
-	    /* Encoder: checked every loop, at most 20 ms apart */
-	    int32_t level = (int32_t)__HAL_TIM_GET_COUNTER(&htim2) >> 2;
-	    if (level < 0 || level > VOL_MAX) {
-	      level = (level < 0) ? 0 : VOL_MAX;
-	      __HAL_TIM_SET_COUNTER(&htim2, level * 4);
-	    }
-	    if (level != volLevel) {
-	      volLevel = level;
-	      if (!muted) MP3P_SetVolume(volLevel * 8);
-	      printf("Volume %ld\r\n", (long)volLevel);
-	    }
-	  }
+        case EV_PLAYER_ERROR:
+          printf("SD card or decoder error\r\n");
+          break;
+      }
+    }
+
+    /* Encoder: volume */
+    int32_t level = (int32_t)__HAL_TIM_GET_COUNTER(&htim2) >> 2;
+    if (level < 0 || level > VOL_MAX) {
+      level = (level < 0) ? 0 : VOL_MAX;
+      __HAL_TIM_SET_COUNTER(&htim2, level * 4);
+    }
+    if (level != volLevel) {
+      volLevel = level;
+      if (!muted) MP3P_SetVolume(volLevel * 8);
+      printf("Volume %ld\r\n", (long)volLevel);
+    }
+
+    /* Build the view from real player values; push only when it changed */
+    if (playing) {
+      playIdx = MP3P_GetCurrentIndex();
+    }
+
+    ui_view_t v;
+    memset(&v, 0, sizeof v);
+    v.screen  = playing ? GUI_SCREEN_PLAYBACK : GUI_SCREEN_MENU;
+    v.count   = (uint16_t)trackTotal;
+    v.sel     = (uint16_t)cursor;
+    v.idx     = (uint16_t)playIdx;
+    v.vol     = muted ? 0 : (uint8_t)volLevel;
+    v.playing = (playing && !paused);
+    if (playing) {
+      v.elapsed = MP3P_GetElapsedSeconds();
+      v.dur     = MP3P_GetDurationSeconds();
+    }
+
+    if (memcmp(&v, &last, sizeof v) != 0) {
+      last = v;
+      publishDisplay(&v);
+    }
+  }
   /* USER CODE END StartUiTask */
 }
 

@@ -270,7 +270,8 @@ static void DrawPlaybackControls(
 	u8g2_DrawXBM(u8g2, 137, 184, 29, 30, image_prev_bits);
 
 	// play/pause
-	u8g2_DrawXBM(u8g2, 186, 184, 29, 30, image_pause_bits);
+	u8g2_DrawXBM(u8g2, 186, 184, 29, 30,
+	             state->is_playing ? image_pause_bits : image_play_bits);
 }
 
 
@@ -342,7 +343,7 @@ static void DrawVolumeControls(
     #define VOLUME_WIDTH   7
     #define VOLUME_HEIGHT  112
 
-    #define VOLUME_MAX     21
+    #define VOLUME_MAX     32
 
     // Draw the outline.
     u8g2_DrawFrame(

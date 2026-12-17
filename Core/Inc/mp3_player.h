@@ -26,6 +26,10 @@ void MP3P_Tick(void);
 void     MP3P_SetVolume(uint16_t vol);
 //void     MP3P_Stop(void);
 uint32_t MP3P_GetUnderruns(void);
+uint32_t MP3P_GetCurrentIndex(void);    /* index of the track now playing */
+uint32_t MP3P_GetElapsedSeconds(void);  /* seconds played in the current track */
+uint32_t MP3P_GetDurationSeconds(void); /* estimated length of the current track */
+
 //
 //void MP3P_TogglePause(void);
 //void MP3P_Next(void);

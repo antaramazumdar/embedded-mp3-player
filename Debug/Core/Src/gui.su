@@ -4,9 +4,9 @@
 ../Core/Src/gui.c:158:6:TextWidget_Draw	40	static
 ../Core/Src/gui.c:224:13:DrawSongInformation	64	static
 ../Core/Src/gui.c:262:13:DrawPlaybackControls	24	static
-../Core/Src/gui.c:287:13:DrawProgressBar	32	static
-../Core/Src/gui.c:336:13:DrawVolumeControls	32	static
-../Core/Src/gui.c:379:13:DrawMenu	48	static
-../Core/Src/gui.c:469:6:GUI_AdvanceAnimations	16	static
-../Core/Src/gui.c:487:6:GUI_IsScrolling	16	static
-../Core/Src/gui.c:513:6:GUIRender	16	static
+../Core/Src/gui.c:288:13:DrawProgressBar	32	static
+../Core/Src/gui.c:337:13:DrawVolumeControls	32	static
+../Core/Src/gui.c:380:13:DrawMenu	48	static
+../Core/Src/gui.c:470:6:GUI_AdvanceAnimations	16	static
+../Core/Src/gui.c:488:6:GUI_IsScrolling	16	static
+../Core/Src/gui.c:514:6:GUIRender	16	static

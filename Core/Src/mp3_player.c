@@ -33,6 +33,8 @@ static volatile uint8_t  paused;
 static volatile int8_t   navRequest;
 static volatile uint16_t volume = 256;
 static volatile uint32_t underruns;
+static volatile uint32_t currentIndex;
+static volatile uint32_t durationSeconds;
 
 static void notify_player(void)
 {
@@ -226,6 +228,10 @@ mp3p_result_t MP3P_PlayFile(const TCHAR *path)
   if (first == 0)                         { result = MP3P_ERR_FORMAT; goto finish; }
   second = fill_half(&audio[HALF_SIZE]);
   if (second < 0)                         { result = MP3P_ERR_READ;   goto finish; }
+  /* info is valid now. Duration estimate: file bits / bitrate (bits per second). */
+  durationSeconds = (info.bitrate > 0)
+      ? (uint32_t)(((uint64_t)f_size(&file) * 8u) / (uint32_t)info.bitrate)
+      : 0;
 
   if (start_i2s(info.samprate) != HAL_OK) { result = MP3P_ERR_I2S;    goto finish; }
   playing = 1;
@@ -291,7 +297,12 @@ mp3p_result_t MP3P_Init(void)
 void MP3P_SetVolume(uint16_t vol) { volume = vol > 256 ? 256 : vol; }
 //void MP3P_Stop(void)              { stopRequested = 1; }
 uint32_t MP3P_GetUnderruns(void)  { return underruns; }
-
+uint32_t MP3P_GetCurrentIndex(void)   { return currentIndex; }
+uint32_t MP3P_GetDurationSeconds(void){ return durationSeconds; }
+uint32_t MP3P_GetElapsedSeconds(void)
+{
+  return i2sRate ? positionSamples / i2sRate : 0;   /* positionSamples = frames played */
+}
 //void MP3P_TogglePause(void) { paused = !paused; }
 //void MP3P_Next(void)        { paused = 0; navRequest = 1; }
 //void MP3P_Previous(void)    { paused = 0; navRequest = -1; }
@@ -320,7 +331,7 @@ mp3p_result_t MP3P_PlayFolder(const TCHAR *dir, uint32_t startIndex, uint8_t loo
     if (index < 0) index = total - 1;
 
     if (scan_folder(dir, index, path) != 1) return MP3P_ERR_OPEN;
-
+    currentIndex = (uint32_t)index;
     mp3p_result_t r = MP3P_PlayFile(path);
     if (r == MP3P_STOPPED) return r;
 
