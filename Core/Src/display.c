@@ -71,6 +71,7 @@ void Display_Render(const DisplayState *state)
 
 void DisplayTask(void *argument)
 {
+
     DisplayState state_snapshot;
 
     if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
@@ -81,8 +82,8 @@ void DisplayTask(void *argument)
     Display_Render(&state_snapshot);
 
     for (;;) {
-        TickType_t wait_time = GUI_IsScrolling() ? pdMS_TO_TICKS(SCROLL_INTERVAL_MS) : portMAX_DELAY;
-
+    	TickType_t wait_time = GUI_IsScrolling() ? pdMS_TO_TICKS(SCROLL_INTERVAL_MS)
+    	                                         : pdMS_TO_TICKS(500);
         uint32_t notifications = ulTaskNotifyTake(pdTRUE, wait_time);
 
         if (notifications == 0) {
@@ -97,3 +98,4 @@ void DisplayTask(void *argument)
         Display_Render(&state_snapshot);
     }
 }
+

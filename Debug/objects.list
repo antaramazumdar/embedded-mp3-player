@@ -12,7 +12,6 @@
 "./Core/Src/system_stm32f4xx.o"
 "./Core/Src/u8g2_LS027B7DH01.o"
 "./Core/Startup/startup_stm32f446retx.o"
-"./Drivers/BSP/STM32F4xx-Nucleo/stm32f4xx_nucleo.o"
 "./Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal.o"
 "./Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_cortex.o"
 "./Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_dma.o"

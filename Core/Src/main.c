@@ -53,13 +53,11 @@
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
-
 /* USER CODE BEGIN PM */
 
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
-
 I2S_HandleTypeDef hi2s2;
 DMA_HandleTypeDef hdma_spi2_tx;
 
@@ -72,11 +70,11 @@ SPI_HandleTypeDef hspi1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 
-/* Definitions for defaultTask */
-osThreadId_t defaultTaskHandle;
-const osThreadAttr_t defaultTask_attributes = {
-  .name = "defaultTask",
-  .stack_size = 128 * 4,
+/* Definitions for DisplayTask */
+osThreadId_t DisplayTaskHandle;
+const osThreadAttr_t DisplayTask_attributes = {
+  .name = "DisplayTask",
+  .stack_size = 1024 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for PlayerTask */
@@ -90,7 +88,7 @@ const osThreadAttr_t PlayerTask_attributes = {
 osThreadId_t UiTaskHandle;
 const osThreadAttr_t UiTask_attributes = {
   .name = "UiTask",
-  .stack_size = 768 * 4,
+  .stack_size = 2048 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* USER CODE BEGIN PV */
@@ -115,7 +113,7 @@ static void MX_I2S2_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_SPI1_Init(void);
 static void MX_TIM3_Init(void);
-void StartDefaultTask(void *argument);
+void StartDisplayTask(void *argument);
 void StartPlayerTask(void *argument);
 void StartUiTask(void *argument);
 
@@ -213,16 +211,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-  void Display_SelfTest(void)
-  {
-      u8g2_ClearBuffer(&u8g2);
-      u8g2_SetDrawColor(&u8g2, 1);
-      for (int y = 0; y < 240; y += 20)
-          for (int x = 0; x < 400; x += 20)
-              if (((x + y) / 20) & 1) u8g2_DrawBox(&u8g2, x, y, 20, 20);
-      u8g2_SendBuffer(&u8g2);
-  }
-  HAL_Delay(3000);
+
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -245,8 +234,11 @@ int main(void)
   HAL_NVIC_SetPriority(SDIO_IRQn,         6, 0);
     HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 6, 0);
     HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 6, 0);
+    HAL_GPIO_WritePin(GPIOA, DISP_EN_Pin, GPIO_PIN_SET);
+    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);
 
-    Display_Init();
+ Display_Init();
+//Display_SelfTest();
     display_state_mutex = xSemaphoreCreateMutex();
     display_state.screen      = GUI_SCREEN_MENU;
     display_state.menu_items  = trackPtr;
@@ -274,8 +266,8 @@ int main(void)
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of defaultTask */
-  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+  /* creation of DisplayTask */
+  DisplayTaskHandle = osThreadNew(StartDisplayTask, NULL, &DisplayTask_attributes);
 
   /* creation of PlayerTask */
   PlayerTaskHandle = osThreadNew(StartPlayerTask, NULL, &PlayerTask_attributes);
@@ -284,19 +276,13 @@ int main(void)
   UiTaskHandle = osThreadNew(StartUiTask, NULL, &UiTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  xTaskCreate(DisplayTask, "Display", 1024, NULL, 2, &display_task_handle);
+  xTaskCreate(DisplayTask, "Display", 1024, NULL, 24, &display_task_handle);
 
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
   /* add events, ... */
   /* USER CODE END RTOS_EVENTS */
-
-  /* Initialize leds */
-  BSP_LED_Init(LED2);
-
-  /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
-  BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
 
   /* Start scheduler */
   osKernelStart();
@@ -698,6 +684,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t pin)
   xQueueSendFromISR(uiQ, &ev, &woken);
   portYIELD_FROM_ISR(woken);
 }
+
 //
 //void MP3P_Tick(void)
 //{
@@ -720,14 +707,14 @@ void HAL_GPIO_EXTI_Callback(uint16_t pin)
 //}
 /* USER CODE END 4 */
 
-/* USER CODE BEGIN Header_StartDefaultTask */
+/* USER CODE BEGIN Header_StartDisplayTask */
 /**
-  * @brief  Function implementing the defaultTask thread.
+  * @brief  Function implementing the DisplayTask thread.
   * @param  argument: Not used
   * @retval None
   */
-/* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void *argument)
+/* USER CODE END Header_StartDisplayTask */
+__weak void StartDisplayTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
   /* Infinite loop */

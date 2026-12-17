@@ -13,5 +13,5 @@
 void Display_Init(void);
 void Display_Render(const DisplayState *state);
 void DisplayTask(void *argument);
-
+void Display_SelfTest(void);
 #endif /* INC_DISPLAY_H_ */
