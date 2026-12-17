@@ -33,12 +33,21 @@ extern "C" {
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "FreeRTOS.h"
+#include "queue.h"
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
 /* USER CODE BEGIN ET */
+typedef enum { CMD_PLAY, CMD_PAUSE, CMD_NEXT, CMD_PREV, CMD_STOP } player_cmd_t;
+typedef struct { player_cmd_t cmd; uint32_t index; } player_msg_t;
 
+typedef enum { EV_BTN_PLAY, EV_BTN_PREV, EV_BTN_NEXT, EV_BTN_BACK, EV_ENC_SW,
+               EV_PLAYER_READY, EV_PLAYER_STOPPED, EV_PLAYER_ERROR } ui_event_t;
+
+extern QueueHandle_t uiQ;
+extern QueueHandle_t playerQ;
+extern TIM_HandleTypeDef htim2;
 /* USER CODE END ET */
 
 /* Exported constants --------------------------------------------------------*/
@@ -50,6 +59,8 @@ extern "C" {
 /* USER CODE BEGIN EM */
 
 /* USER CODE END EM */
+
+void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
 
 /* Exported functions prototypes ---------------------------------------------*/
 void Error_Handler(void);
@@ -72,6 +83,10 @@ void Error_Handler(void);
 #define USART_TX_GPIO_Port GPIOA
 #define USART_RX_Pin GPIO_PIN_3
 #define USART_RX_GPIO_Port GPIOA
+#define DISP_CS_Pin GPIO_PIN_6
+#define DISP_CS_GPIO_Port GPIOA
+#define DISP_EN_Pin GPIO_PIN_9
+#define DISP_EN_GPIO_Port GPIOA
 #define TMS_Pin GPIO_PIN_13
 #define TMS_GPIO_Port GPIOA
 #define TCK_Pin GPIO_PIN_14
@@ -80,7 +95,14 @@ void Error_Handler(void);
 #define SWO_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
-
+#define BTN_PLAY_PAUSE  GPIO_PIN_0
+#define BTN_PREVIOUS    GPIO_PIN_1
+#define BTN_NEXT        GPIO_PIN_2
+#define BTN_BACK        GPIO_PIN_13
+#define ENC_SW          GPIO_PIN_3
+#define DEBOUNCE_MS     200
+#define VOL_MAX         32
+#define VOL_START       8
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

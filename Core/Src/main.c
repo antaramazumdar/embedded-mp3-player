@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "cmsis_os.h"
 #include "fatfs.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -58,15 +59,41 @@ SD_HandleTypeDef hsd;
 DMA_HandleTypeDef hdma_sdio_rx;
 DMA_HandleTypeDef hdma_sdio_tx;
 
-TIM_HandleTypeDef htim2;
+SPI_HandleTypeDef hspi1;
 
+TIM_HandleTypeDef htim2;
+TIM_HandleTypeDef htim3;
+
+/* Definitions for defaultTask */
+osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
+/* Definitions for PlayerTask */
+osThreadId_t PlayerTaskHandle;
+const osThreadAttr_t PlayerTask_attributes = {
+  .name = "PlayerTask",
+  .stack_size = 2048 * 4,
+  .priority = (osPriority_t) osPriorityAboveNormal,
+};
+/* Definitions for UiTask */
+osThreadId_t UiTaskHandle;
+const osThreadAttr_t UiTask_attributes = {
+  .name = "UiTask",
+  .stack_size = 768 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
 /* USER CODE BEGIN PV */
 static volatile uint8_t uiPlaying;          /* 1 while a song is playing */
-static volatile uint8_t evSelect, evPrev, evNext;   /* set by buttons in the list screen */
-static uint32_t cursor;                     /* highlighted song in the list */
+//static volatile uint8_t evSelect, evPrev, evNext;   /* set by buttons in the list screen */
+//static uint32_t cursor;                     /* highlighted song in the list */
 static volatile uint8_t evMute;       /* set by the switch interrupt */
-static uint8_t  muted;
-static int32_t  volLevel = VOL_START;
+//static uint8_t  muted;
+//static int32_t  volLevel = VOL_START;
+QueueHandle_t uiQ;
+QueueHandle_t playerQ;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -76,6 +103,12 @@ static void MX_DMA_Init(void);
 static void MX_SDIO_SD_Init(void);
 static void MX_I2S2_Init(void);
 static void MX_TIM2_Init(void);
+static void MX_SPI1_Init(void);
+static void MX_TIM3_Init(void);
+void StartDefaultTask(void *argument);
+void StartPlayerTask(void *argument);
+void StartUiTask(void *argument);
+
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -96,6 +129,12 @@ static void show_track(uint32_t index)
   static TCHAR path[300];
   if (MP3P_GetTrackPath(SDPath, index, path))
     printf("[%lu] %s\r\n", (unsigned long)index + 1, path);
+}
+
+static void sendCmd(player_cmd_t c, uint32_t idx)
+{
+  player_msg_t m = { c, idx };
+  xQueueSend(playerQ, &m, 0);
 }
 /* USER CODE END 0 */
 
@@ -133,6 +172,8 @@ int main(void)
   MX_FATFS_Init();
   MX_I2S2_Init();
   MX_TIM2_Init();
+  MX_SPI1_Init();
+  MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
   HAL_NVIC_SetPriority(SysTick_IRQn,      0, 0);   /* HAL timing and timeouts */
     HAL_NVIC_SetPriority(DMA1_Stream4_IRQn, 1, 0);   /* I2S audio DMA */
@@ -141,26 +182,73 @@ int main(void)
     HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 3, 0);   /* SD write DMA */
 
   printf("\r\nMP3 player starting\r\n");
-  FRESULT fr = f_mount(&SDFatFS, (TCHAR const *)SDPath, 1);
-  if (fr != FR_OK) { printf("SD mount failed: %d\r\n", fr); Error_Handler(); }
-  if (MP3P_Init() != MP3P_OK) { printf("Decoder init failed - increase heap\r\n"); Error_Handler(); }
-  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
+//  FRESULT fr = f_mount(&SDFatFS, (TCHAR const *)SDPath, 1);
+//  if (fr != FR_OK) { printf("SD mount failed: %d\r\n", fr); Error_Handler(); }
+//  if (MP3P_Init() != MP3P_OK) { printf("Decoder init failed - increase heap\r\n"); Error_Handler(); }
+//  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
   __HAL_TIM_SET_COUNTER(&htim2, VOL_START * 4);   /* 4 counts per detent */
   MP3P_SetVolume(VOL_START * 8);
 
   /* Button interrupt priorities (lower number = more urgent) */
-  HAL_NVIC_SetPriority(EXTI0_IRQn, 1, 0);
-  HAL_NVIC_SetPriority(EXTI1_IRQn, 1, 0);
-  HAL_NVIC_SetPriority(EXTI2_IRQn, 1, 0);
-  HAL_NVIC_SetPriority(EXTI3_IRQn, 1, 0);
+  HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0);
+  HAL_NVIC_SetPriority(EXTI1_IRQn, 5, 0);
+  HAL_NVIC_SetPriority(EXTI2_IRQn, 5, 0);
+  HAL_NVIC_SetPriority(EXTI3_IRQn, 5, 0);
+  HAL_NVIC_SetPriority(DMA1_Stream4_IRQn, 5, 0);
+  HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 6, 0);
+  HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 6, 0);
+  HAL_NVIC_SetPriority(SDIO_IRQn, 6, 0);
 
   /* USER CODE END 2 */
+
+  /* Init scheduler */
+  osKernelInitialize();
+
+  /* USER CODE BEGIN RTOS_MUTEX */
+  /* add mutexes, ... */
+  /* USER CODE END RTOS_MUTEX */
+
+  /* USER CODE BEGIN RTOS_SEMAPHORES */
+  /* add semaphores, ... */
+  /* USER CODE END RTOS_SEMAPHORES */
+
+  /* USER CODE BEGIN RTOS_TIMERS */
+  /* start timers, add new ones, ... */
+  /* USER CODE END RTOS_TIMERS */
+
+  /* USER CODE BEGIN RTOS_QUEUES */
+  uiQ     = xQueueCreate(16, sizeof(ui_event_t));
+  playerQ = xQueueCreate(4,  sizeof(player_msg_t));
+  /* USER CODE END RTOS_QUEUES */
+
+  /* Create the thread(s) */
+  /* creation of defaultTask */
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+
+  /* creation of PlayerTask */
+  PlayerTaskHandle = osThreadNew(StartPlayerTask, NULL, &PlayerTask_attributes);
+
+  /* creation of UiTask */
+  UiTaskHandle = osThreadNew(StartUiTask, NULL, &UiTask_attributes);
+
+  /* USER CODE BEGIN RTOS_THREADS */
+  /* add threads, ... */
+  /* USER CODE END RTOS_THREADS */
+
+  /* USER CODE BEGIN RTOS_EVENTS */
+  /* add events, ... */
+  /* USER CODE END RTOS_EVENTS */
 
   /* Initialize leds */
   BSP_LED_Init(LED2);
 
   /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
   BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
+
+  /* Start scheduler */
+  osKernelStart();
+
+  /* We should never get here as control is now taken by the scheduler */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -170,34 +258,33 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  /* USER CODE BEGIN 3 */
-	    uint32_t total = MP3P_TrackCount(SDPath);
-	    if (total == 0) {
-	      printf("No .mp3 files found on the card\r\n");
-	      HAL_Delay(2000);
-	      continue;
-	    }
-	    if (cursor >= total) cursor = 0;
-
-	    /* List screen: Prev/Next move the cursor, Play selects */
-	    printf("Song list (%lu files)\r\n", (unsigned long)total);
-	    show_track(cursor);
-	    while (!evSelect) {
-	      if (evPrev) { evPrev = 0; cursor = (cursor == 0) ? total - 1 : cursor - 1; show_track(cursor); }
-	      if (evNext) { evNext = 0; cursor = (cursor + 1) % total;                  show_track(cursor); }
-	      MP3P_Tick();
-	      HAL_Delay(10);
-	    }
-	    evSelect = 0;
-
-	    /* Playback: Play = pause/resume, Prev/Next = skip, Blue = back to list.
-	       Returns when Blue is pressed (MP3P_Stop) or when the folder can't be read. */
-	    uiPlaying = 1;
-	    mp3p_result_t r = MP3P_PlayFolder(SDPath, cursor, 1);
-	    uiPlaying = 0;
-	    printf("Back to song list (result %d)\r\n", r);
-  /* USER CODE END 3 */
+//	    uint32_t total = MP3P_TrackCount(SDPath);
+//	    if (total == 0) {
+//	      printf("No .mp3 files found on the card\r\n");
+//	      HAL_Delay(2000);
+//	      continue;
+//	    }
+//	    if (cursor >= total) cursor = 0;
+//
+//	    /* List screen: Prev/Next move the cursor, Play selects */
+//	    printf("Song list (%lu files)\r\n", (unsigned long)total);
+//	    show_track(cursor);
+//	    while (!evSelect) {
+//	      if (evPrev) { evPrev = 0; cursor = (cursor == 0) ? total - 1 : cursor - 1; show_track(cursor); }
+//	      if (evNext) { evNext = 0; cursor = (cursor + 1) % total;                  show_track(cursor); }
+//	      MP3P_Tick();
+//	      HAL_Delay(10);
+//	    }
+//	    evSelect = 0;
+//
+//	    /* Playback: Play = pause/resume, Prev/Next = skip, Blue = back to list.
+//	       Returns when Blue is pressed (MP3P_Stop) or when the folder can't be read. */
+//	    uiPlaying = 1;
+//	    mp3p_result_t r = MP3P_PlayFolder(SDPath, cursor, 1);
+//	    uiPlaying = 0;
+//	    printf("Back to song list (result %d)\r\n", r);
   }
+  /* USER CODE END 3 */
 }
 
 /**
@@ -316,6 +403,44 @@ static void MX_SDIO_SD_Init(void)
 }
 
 /**
+  * @brief SPI1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_SPI1_Init(void)
+{
+
+  /* USER CODE BEGIN SPI1_Init 0 */
+
+  /* USER CODE END SPI1_Init 0 */
+
+  /* USER CODE BEGIN SPI1_Init 1 */
+
+  /* USER CODE END SPI1_Init 1 */
+  /* SPI1 parameter configuration*/
+  hspi1.Instance = SPI1;
+  hspi1.Init.Mode = SPI_MODE_MASTER;
+  hspi1.Init.Direction = SPI_DIRECTION_2LINES;
+  hspi1.Init.DataSize = SPI_DATASIZE_8BIT;
+  hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+  hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
+  hspi1.Init.NSS = SPI_NSS_SOFT;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
+  hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
+  hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
+  hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
+  hspi1.Init.CRCPolynomial = 10;
+  if (HAL_SPI_Init(&hspi1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN SPI1_Init 2 */
+
+  /* USER CODE END SPI1_Init 2 */
+
+}
+
+/**
   * @brief TIM2 Initialization Function
   * @param None
   * @retval None
@@ -365,6 +490,55 @@ static void MX_TIM2_Init(void)
 }
 
 /**
+  * @brief TIM3 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM3_Init(void)
+{
+
+  /* USER CODE BEGIN TIM3_Init 0 */
+
+  /* USER CODE END TIM3_Init 0 */
+
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+
+  /* USER CODE BEGIN TIM3_Init 1 */
+
+  /* USER CODE END TIM3_Init 1 */
+  htim3.Instance = TIM3;
+  htim3.Init.Prescaler = 8999;
+  htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim3.Init.Period = 9999;
+  htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_PWM_Init(&htim3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 0;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM3_Init 2 */
+
+  /* USER CODE END TIM3_Init 2 */
+  HAL_TIM_MspPostInit(&htim3);
+
+}
+
+/**
   * Enable DMA controller clock
   */
 static void MX_DMA_Init(void)
@@ -376,13 +550,13 @@ static void MX_DMA_Init(void)
 
   /* DMA interrupt init */
   /* DMA1_Stream4_IRQn interrupt configuration */
-  HAL_NVIC_SetPriority(DMA1_Stream4_IRQn, 0, 0);
+  HAL_NVIC_SetPriority(DMA1_Stream4_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(DMA1_Stream4_IRQn);
   /* DMA2_Stream3_IRQn interrupt configuration */
-  HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 0, 0);
+  HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(DMA2_Stream3_IRQn);
   /* DMA2_Stream6_IRQn interrupt configuration */
-  HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 0, 0);
+  HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(DMA2_Stream6_IRQn);
 
 }
@@ -406,6 +580,9 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
 
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOA, DISP_CS_Pin|DISP_EN_Pin, GPIO_PIN_RESET);
+
   /*Configure GPIO pins : BTN_PLAY_Pin BTN_PREV_Pin BTN_NEXT_Pin PC3 */
   GPIO_InitStruct.Pin = BTN_PLAY_Pin|BTN_PREV_Pin|BTN_NEXT_Pin|GPIO_PIN_3;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
@@ -420,6 +597,13 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Alternate = GPIO_AF7_USART2;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
+  /*Configure GPIO pins : DISP_CS_Pin DISP_EN_Pin */
+  GPIO_InitStruct.Pin = DISP_CS_Pin|DISP_EN_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
   /*Configure GPIO pin : PA8 */
   GPIO_InitStruct.Pin = GPIO_PIN_8;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
@@ -427,16 +611,16 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /* EXTI interrupt init*/
-  HAL_NVIC_SetPriority(EXTI0_IRQn, 0, 0);
+  HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(EXTI0_IRQn);
 
-  HAL_NVIC_SetPriority(EXTI1_IRQn, 0, 0);
+  HAL_NVIC_SetPriority(EXTI1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(EXTI1_IRQn);
 
-  HAL_NVIC_SetPriority(EXTI2_IRQn, 0, 0);
+  HAL_NVIC_SetPriority(EXTI2_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(EXTI2_IRQn);
 
-  HAL_NVIC_SetPriority(EXTI3_IRQn, 0, 0);
+  HAL_NVIC_SetPriority(EXTI3_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(EXTI3_IRQn);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
@@ -447,46 +631,196 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 void HAL_GPIO_EXTI_Callback(uint16_t pin)
 {
+  ui_event_t ev;
   switch (pin) {
-    case BTN_PLAY_PAUSE:
-      if (accepted(0)) { if (uiPlaying) MP3P_TogglePause(); else evSelect = 1; }
-      break;
-    case BTN_PREVIOUS:
-      if (accepted(1)) { if (uiPlaying) MP3P_Previous(); else evPrev = 1; }
-      break;
-    case BTN_NEXT:
-      if (accepted(2)) { if (uiPlaying) MP3P_Next(); else evNext = 1; }
-      break;
-    case BTN_BACK:
-      if (accepted(3) && uiPlaying) MP3P_Stop();
-      break;
-    case ENC_SW:
-      if (accepted(4)) evMute = 1;
-      break;
-    default: break;
+    case BTN_PLAY_PAUSE: if (!accepted(0)) return; ev = EV_BTN_PLAY; break;
+    case BTN_PREVIOUS:   if (!accepted(1)) return; ev = EV_BTN_PREV; break;
+    case BTN_NEXT:       if (!accepted(2)) return; ev = EV_BTN_NEXT; break;
+    case BTN_BACK:       if (!accepted(3)) return; ev = EV_BTN_BACK; break;
+    case ENC_SW:         if (!accepted(4)) return; ev = EV_ENC_SW;   break;
+    default: return;
   }
+  BaseType_t woken = pdFALSE;
+  xQueueSendFromISR(uiQ, &ev, &woken);
+  portYIELD_FROM_ISR(woken);
+}
+//
+//void MP3P_Tick(void)
+//{
+//  int32_t level = (int32_t)__HAL_TIM_GET_COUNTER(&htim2) >> 2;   /* 4 counts per detent */
+//  if (level < 0 || level > VOL_MAX) {
+//    level = (level < 0) ? 0 : VOL_MAX;
+//    __HAL_TIM_SET_COUNTER(&htim2, level * 4);                    /* stop it running past the limits */
+//  }
+//  if (level != volLevel) {
+//    volLevel = level;
+//    if (!muted) MP3P_SetVolume(volLevel * 8);
+//    printf("Volume %ld\r\n", (long)volLevel);
+//  }
+//  if (evMute) {
+//    evMute = 0;
+//    muted = !muted;
+//    MP3P_SetVolume(muted ? 0 : volLevel * 8);
+//    printf(muted ? "Muted\r\n" : "Unmuted\r\n");
+//  }
+//}
+/* USER CODE END 4 */
+
+/* USER CODE BEGIN Header_StartDefaultTask */
+/**
+  * @brief  Function implementing the defaultTask thread.
+  * @param  argument: Not used
+  * @retval None
+  */
+/* USER CODE END Header_StartDefaultTask */
+void StartDefaultTask(void *argument)
+{
+  /* USER CODE BEGIN 5 */
+  /* Infinite loop */
+  for(;;)
+  {
+    osDelay(1);
+  }
+  /* USER CODE END 5 */
 }
 
-void MP3P_Tick(void)
+/* USER CODE BEGIN Header_StartPlayerTask */
+/**
+* @brief Function implementing the PlayerTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartPlayerTask */
+void StartPlayerTask(void *argument)
 {
-  int32_t level = (int32_t)__HAL_TIM_GET_COUNTER(&htim2) >> 2;   /* 4 counts per detent */
-  if (level < 0 || level > VOL_MAX) {
-    level = (level < 0) ? 0 : VOL_MAX;
-    __HAL_TIM_SET_COUNTER(&htim2, level * 4);                    /* stop it running past the limits */
-  }
-  if (level != volLevel) {
-    volLevel = level;
-    if (!muted) MP3P_SetVolume(volLevel * 8);
-    printf("Volume %ld\r\n", (long)volLevel);
-  }
-  if (evMute) {
-    evMute = 0;
-    muted = !muted;
-    MP3P_SetVolume(muted ? 0 : volLevel * 8);
-    printf(muted ? "Muted\r\n" : "Unmuted\r\n");
-  }
+  /* USER CODE BEGIN StartPlayerTask */
+	  ui_event_t ev;
+	  player_msg_t m;
+
+	  if (f_mount(&SDFatFS, (TCHAR const *)SDPath, 1) != FR_OK || MP3P_Init() != MP3P_OK) {
+	    ev = EV_PLAYER_ERROR;
+	    xQueueSend(uiQ, &ev, portMAX_DELAY);
+	    vTaskSuspend(NULL);
+	  }
+	  ev = EV_PLAYER_READY;
+	  xQueueSend(uiQ, &ev, portMAX_DELAY);
+
+	  for (;;) {
+	    if (xQueueReceive(playerQ, &m, portMAX_DELAY) == pdTRUE && m.cmd == CMD_PLAY) {
+	      xQueueReset(playerQ);                     /* drop commands sent before this song */
+	      MP3P_PlayFolder(SDPath, m.index, 1);      /* returns on CMD_STOP */
+	      ev = EV_PLAYER_STOPPED;
+	      xQueueSend(uiQ, &ev, portMAX_DELAY);
+	    }
+	  }
+  /* USER CODE END StartPlayerTask */
 }
-/* USER CODE END 4 */
+
+/* USER CODE BEGIN Header_StartUiTask */
+/**
+* @brief Function implementing the UiTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartUiTask */
+void StartUiTask(void *argument)
+{
+  /* USER CODE BEGIN StartUiTask */
+  /* Infinite loop */
+	  ui_event_t ev;
+	  uint32_t total = 0, cursor = 0;
+	  uint8_t playing = 0, muted = 0;
+	  int32_t volLevel = VOL_START;
+
+	  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
+	  __HAL_TIM_SET_COUNTER(&htim2, VOL_START * 4);
+	  MP3P_SetVolume(VOL_START * 8);
+
+	  for (;;) {
+	    if (xQueueReceive(uiQ, &ev, pdMS_TO_TICKS(20)) == pdTRUE) {
+	      switch (ev) {
+	        case EV_PLAYER_READY:
+	          total = MP3P_TrackCount(SDPath);
+	          printf("Song list (%lu files)\r\n", (unsigned long)total);
+	          show_track(cursor);
+	          break;
+
+	        case EV_BTN_PLAY:
+	          if (total == 0) break;
+	          if (!playing) { sendCmd(CMD_PLAY, cursor); playing = 1; }
+	          else          { sendCmd(CMD_PAUSE, 0); }
+	          break;
+
+	        case EV_BTN_PREV:
+	          if (playing) sendCmd(CMD_PREV, 0);
+	          else if (total) { cursor = (cursor == 0) ? total - 1 : cursor - 1; show_track(cursor); }
+	          break;
+
+	        case EV_BTN_NEXT:
+	          if (playing) sendCmd(CMD_NEXT, 0);
+	          else if (total) { cursor = (cursor + 1) % total; show_track(cursor); }
+	          break;
+
+	        case EV_BTN_BACK:
+	          if (playing) sendCmd(CMD_STOP, 0);
+	          break;
+
+	        case EV_ENC_SW:
+	          muted = !muted;
+	          MP3P_SetVolume(muted ? 0 : volLevel * 8);
+	          printf(muted ? "Muted\r\n" : "Unmuted\r\n");
+	          break;
+
+	        case EV_PLAYER_STOPPED:
+	          playing = 0;
+	          total = MP3P_TrackCount(SDPath);     /* player is idle now, so the card is free */
+	          if (cursor >= total) cursor = 0;
+	          printf("Back to song list\r\n");
+	          show_track(cursor);
+	          break;
+
+	        case EV_PLAYER_ERROR:
+	          printf("SD card or decoder error\r\n");
+	          break;
+	      }
+	    }
+
+	    /* Encoder: checked every loop, at most 20 ms apart */
+	    int32_t level = (int32_t)__HAL_TIM_GET_COUNTER(&htim2) >> 2;
+	    if (level < 0 || level > VOL_MAX) {
+	      level = (level < 0) ? 0 : VOL_MAX;
+	      __HAL_TIM_SET_COUNTER(&htim2, level * 4);
+	    }
+	    if (level != volLevel) {
+	      volLevel = level;
+	      if (!muted) MP3P_SetVolume(volLevel * 8);
+	      printf("Volume %ld\r\n", (long)volLevel);
+	    }
+	  }
+  /* USER CODE END StartUiTask */
+}
+
+/**
+  * @brief  Period elapsed callback in non blocking mode
+  * @note   This function is called  when TIM6 interrupt took place, inside
+  * HAL_TIM_IRQHandler(). It makes a direct call to HAL_IncTick() to increment
+  * a global variable "uwTick" used as application time base.
+  * @param  htim : TIM handle
+  * @retval None
+  */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  /* USER CODE BEGIN Callback 0 */
+
+  /* USER CODE END Callback 0 */
+  if (htim->Instance == TIM6)
+  {
+    HAL_IncTick();
+  }
+  /* USER CODE BEGIN Callback 1 */
+
+  /* USER CODE END Callback 1 */
+}
 
 /**
   * @brief  This function is executed in case of error occurrence.

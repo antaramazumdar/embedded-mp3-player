@@ -25,6 +25,7 @@ static uint8_t      fileEnded;
 static uint32_t     frameUsed, frameLen;
 static uint32_t     i2sRate;
 static uint32_t     positionSamples;
+static TaskHandle_t playerTask = NULL;
 
 static volatile uint8_t  freeHalves;
 static volatile uint8_t  stopRequested;
@@ -33,8 +34,15 @@ static volatile int8_t   navRequest;
 static volatile uint16_t volume = 256;
 static volatile uint32_t underruns;
 
-void HAL_I2S_TxHalfCpltCallback(I2S_HandleTypeDef *h) { if (h == I2S_HANDLE) freeHalves |= 1; }
-void HAL_I2S_TxCpltCallback(I2S_HandleTypeDef *h)     { if (h == I2S_HANDLE) freeHalves |= 2; }
+static void notify_player(void)
+{
+  BaseType_t woken = pdFALSE;
+  vTaskNotifyGiveFromISR(playerTask, &woken);
+  portYIELD_FROM_ISR(woken);
+}
+
+void HAL_I2S_TxHalfCpltCallback(I2S_HandleTypeDef *h) { if (h == I2S_HANDLE) { freeHalves |= 1; notify_player(); } }
+void HAL_I2S_TxCpltCallback(I2S_HandleTypeDef *h)     { if (h == I2S_HANDLE) { freeHalves |= 2; notify_player(); } }
 
 static int read_more(void)
 {
@@ -199,6 +207,7 @@ static int8_t take_nav(void)
 
 mp3p_result_t MP3P_PlayFile(const TCHAR *path)
 {
+	playerTask = xTaskGetCurrentTaskHandle();
   mp3p_result_t result = MP3P_OK;
   uint8_t playing = 0;
   int first, second;
@@ -225,16 +234,28 @@ mp3p_result_t MP3P_PlayFile(const TCHAR *path)
   uint8_t halvesToFinish = 2;
 
   while (halvesToFinish > 0) {
-	MP3P_Tick();
+    player_msg_t m;
+    while (xQueueReceive(playerQ, &m, 0) == pdTRUE) {
+      switch (m.cmd) {
+        case CMD_PAUSE: paused = !paused; break;
+        case CMD_NEXT:  paused = 0; navRequest = 1;  break;
+        case CMD_PREV:  paused = 0; navRequest = -1; break;
+        case CMD_STOP:  stopRequested = 1;           break;
+        default: break;
+      }
+    }
     if (stopRequested) { result = MP3P_STOPPED; break; }
     if (navRequest)    { result = MP3P_SKIPPED; break; }
 
-    __disable_irq();
+    taskENTER_CRITICAL();
     uint8_t ready = freeHalves;
     freeHalves = 0;
-    __enable_irq();
+    taskEXIT_CRITICAL();
 
-    if (ready == 0) continue;
+    if (ready == 0) {                      /* nothing to refill: sleep until DMA or 5 ms */
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
+      continue;
+    }
     if (ready == 3 && !paused) underruns++;
 
     for (uint32_t h = 0; h < 2 && halvesToFinish > 0; h++) {
@@ -268,12 +289,12 @@ mp3p_result_t MP3P_Init(void)
 }
 
 void MP3P_SetVolume(uint16_t vol) { volume = vol > 256 ? 256 : vol; }
-void MP3P_Stop(void)              { stopRequested = 1; }
+//void MP3P_Stop(void)              { stopRequested = 1; }
 uint32_t MP3P_GetUnderruns(void)  { return underruns; }
 
-void MP3P_TogglePause(void) { paused = !paused; }
-void MP3P_Next(void)        { paused = 0; navRequest = 1; }
-void MP3P_Previous(void)    { paused = 0; navRequest = -1; }
+//void MP3P_TogglePause(void) { paused = !paused; }
+//void MP3P_Next(void)        { paused = 0; navRequest = 1; }
+//void MP3P_Previous(void)    { paused = 0; navRequest = -1; }
 
 mp3p_result_t MP3P_PlayFolder(const TCHAR *dir, uint32_t startIndex, uint8_t loop)
 {
@@ -323,4 +344,4 @@ int MP3P_GetTrackPath(const TCHAR *dir, uint32_t index, TCHAR *out)
 {
   return scan_folder(dir, (int)index, out) == 1;
 }
-__attribute__((weak)) void MP3P_Tick(void) {}
+//__attribute__((weak)) void MP3P_Tick(void) {}

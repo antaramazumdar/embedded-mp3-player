@@ -16,7 +16,7 @@ typedef enum {
 } mp3p_result_t;
 
 mp3p_result_t MP3P_Init(void);
-mp3p_result_t MP3P_PlayFile(const TCHAR *path);
+//mp3p_result_t MP3P_PlayFile(const TCHAR *path);
 
 mp3p_result_t MP3P_PlayFolder(const TCHAR *dir, uint32_t startIndex, uint8_t loop);
 uint32_t      MP3P_TrackCount(const TCHAR *dir);
@@ -24,11 +24,11 @@ int           MP3P_GetTrackPath(const TCHAR *dir, uint32_t index, TCHAR *out);
 void MP3P_Tick(void);
 
 void     MP3P_SetVolume(uint16_t vol);
-void     MP3P_Stop(void);
+//void     MP3P_Stop(void);
 uint32_t MP3P_GetUnderruns(void);
-
-void MP3P_TogglePause(void);
-void MP3P_Next(void);
-void MP3P_Previous(void);
+//
+//void MP3P_TogglePause(void);
+//void MP3P_Next(void);
+//void MP3P_Previous(void);
 
 #endif
