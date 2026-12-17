@@ -25,6 +25,13 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include "mp3_player.h"
+#include "display.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "timers.h"
+#include "queue.h"
+#include "semphr.h"
+#include "event_groups.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -94,6 +101,8 @@ static volatile uint8_t evMute;       /* set by the switch interrupt */
 //static int32_t  volLevel = VOL_START;
 QueueHandle_t uiQ;
 QueueHandle_t playerQ;
+DisplayState display_state;
+SemaphoreHandle_t display_state_mutex;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -136,6 +145,65 @@ static void sendCmd(player_cmd_t c, uint32_t idx)
   player_msg_t m = { c, idx };
   xQueueSend(playerQ, &m, 0);
 }
+
+TaskHandle_t display_task_handle;
+
+static const char *const test_songs[] = {
+    "Wave - Antonio Carlos Jobim.mp3",
+    "Mexican Dream - Piero Piccioni.mp3",
+    "These Foolish Things - Ella Fitzgerald.mp3",
+    "Song4.mp3",
+    "Song5.mp3",
+    "Song6.mp3",
+    "Song7.mp3",
+    "Song8.mp3",
+    "Song9.mp3",
+    "Song10.mp3"
+};
+
+#define SIM_DURATION_SECONDS 184
+#define SIM_VOLUME_MAX       21
+
+static void SimulationTask(void *argument)
+{
+    int32_t elapsed = 0;
+    int32_t volume = 0;
+    int32_t volume_direction = 1;
+
+    for (;;) {
+
+        elapsed++;
+
+        if (elapsed >= SIM_DURATION_SECONDS) {
+            elapsed = 0;
+        }
+
+        volume += volume_direction;
+
+        if (volume >= SIM_VOLUME_MAX) {
+            volume = SIM_VOLUME_MAX;
+            volume_direction = -1;
+        }
+        else if (volume <= 0) {
+            volume = 0;
+            volume_direction = 1;
+        }
+
+
+        if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
+
+            display_state.elapsed_seconds = elapsed;
+            display_state.volume = volume;
+
+            xSemaphoreGive(display_state_mutex);
+        }
+
+        xTaskNotifyGive(display_task_handle);
+
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -199,6 +267,28 @@ int main(void)
   HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 6, 0);
   HAL_NVIC_SetPriority(SDIO_IRQn, 6, 0);
 
+  Display_Init();
+
+  display_state_mutex = xSemaphoreCreateMutex();
+
+  display_state = (DisplayState) {
+	  .screen = GUI_SCREEN_PLAYBACK, // current screen
+
+	  // playback screen
+	  .song_title = "These Foolish Things Remind Me of You",
+      .song_artist = "Ella Fitzgerald",
+      .elapsed_seconds = 0,
+      .duration_seconds = 184,
+      .volume = 0,
+      .is_playing = true,
+
+	  // menu screen
+      .menu_items = test_songs,
+      .menu_item_count = sizeof(test_songs) / sizeof(test_songs[0]),
+      .menu_selected_index = 0
+  };
+
+
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -232,7 +322,8 @@ int main(void)
   UiTaskHandle = osThreadNew(StartUiTask, NULL, &UiTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+  xTaskCreate(DisplayTask, "Display", 1024, NULL, 2, &display_task_handle);
+  xTaskCreate(SimulationTask, "Simulation", 1024, NULL, 1, NULL);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */

@@ -1,0 +1,12 @@
+../Core/Src/gui.c:120:6:TextWidget_Init	1
+../Core/Src/gui.c:128:6:TextWidget_Update	4
+../Core/Src/gui.c:141:6:TextWidget_Advance	4
+../Core/Src/gui.c:158:6:TextWidget_Draw	7
+../Core/Src/gui.c:224:13:DrawSongInformation	1
+../Core/Src/gui.c:262:13:DrawPlaybackControls	1
+../Core/Src/gui.c:287:13:DrawProgressBar	4
+../Core/Src/gui.c:336:13:DrawVolumeControls	3
+../Core/Src/gui.c:379:13:DrawMenu	10
+../Core/Src/gui.c:469:6:GUI_AdvanceAnimations	4
+../Core/Src/gui.c:487:6:GUI_IsScrolling	10
+../Core/Src/gui.c:513:6:GUIRender	3
