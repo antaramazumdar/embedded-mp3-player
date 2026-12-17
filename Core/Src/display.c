@@ -1,8 +1,9 @@
 /*
  * display.c
  *
- *  Created on: Dec 15, 2026
- *      Author: tanvu
+ * Handles high-level display operations like running the hardware startup
+ * routine and sending the framebuffer. Contains the FreeRTOS display task
+ * which schedules display updates based on user controls or scrolling text.
  */
 
 
@@ -17,12 +18,23 @@
 #define LCD_HEIGHT 240
 #define SCROLL_INTERVAL_MS 5
 
+
+/*
+ * display driver instance
+ */
 static u8g2_t u8g2;
 
+/*
+ * timer for toggling display COM
+ */
 extern TIM_HandleTypeDef htim3;
 
+/*
+ * display driver porting funcs
+ */
 extern uint8_t u8x8_gpio_and_delay(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr);
 extern uint8_t u8x8_spi(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr);
+
 
 extern DisplayState display_state;
 extern SemaphoreHandle_t display_state_mutex;
@@ -72,8 +84,15 @@ void Display_Render(const DisplayState *state)
 void DisplayTask(void *argument)
 {
 
+	/*
+	 * idea is to copy the display state in a "snapshot" and release mutex
+	 * immediately so other tasks aren't waiting to access display state
+	 */
     DisplayState state_snapshot;
 
+    /*
+     * save initial display state and release mutex
+     */
     if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
         state_snapshot = display_state;
         xSemaphoreGive(display_state_mutex);
@@ -82,14 +101,22 @@ void DisplayTask(void *argument)
     Display_Render(&state_snapshot);
 
     for (;;) {
-    	TickType_t wait_time = GUI_IsScrolling() ? pdMS_TO_TICKS(SCROLL_INTERVAL_MS)
-    	                                         : pdMS_TO_TICKS(500);
+    	/*
+    	 * if there is scrolling text on screen, refresh every scroll interval
+    	 * otherwise wait for a task notification
+    	 */
+    	TickType_t wait_time = GUI_IsScrolling() ? pdMS_TO_TICKS(SCROLL_INTERVAL_MS) : pdMS_TO_TICKS(portMAX_DELAY);
         uint32_t notifications = ulTaskNotifyTake(pdTRUE, wait_time);
 
+        /*
+         * if task notification wait time has expired / a task notification
+         * arrived the task notification value will clear to 0
+         */
         if (notifications == 0) {
-            GUI_AdvanceAnimations();
+            GUI_AdvanceAnimations(); // scroll any text that needs scrolling
         }
 
+        // save the snapshot and release mutex
         if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
             state_snapshot = display_state;
             xSemaphoreGive(display_state_mutex);
