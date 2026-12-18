@@ -38,23 +38,37 @@ static volatile uint32_t durationSeconds;
 
 static void notify_player(void)
 {
-  BaseType_t woken = pdFALSE;
-  vTaskNotifyGiveFromISR(playerTask, &woken);
+	// wakes up the player task when the DMA interrupt occurs
+  BaseType_t woken = pdFALSE; // checks if a higher priority task was woken
+  vTaskNotifyGiveFromISR(playerTask, &woken); // notifies the player task from  the isr
   portYIELD_FROM_ISR(woken);
 }
 
-void HAL_I2S_TxHalfCpltCallback(I2S_HandleTypeDef *h) { if (h == I2S_HANDLE) { freeHalves |= 1; notify_player(); } }
-void HAL_I2S_TxCpltCallback(I2S_HandleTypeDef *h)     { if (h == I2S_HANDLE) { freeHalves |= 2; notify_player(); } }
+void HAL_I2S_TxHalfCpltCallback(I2S_HandleTypeDef *h)
+{
+	if (h == I2S_HANDLE)
+	{
+		freeHalves |= 1; notify_player();
+	}
+}
+void HAL_I2S_TxCpltCallback(I2S_HandleTypeDef *h)
+{
+	if (h == I2S_HANDLE)
+	{
+		freeHalves |= 2; notify_player();
+	}
+}
 
 static int read_more(void)
 {
-  if (fileEnded) return 0;
+	// reads the data from the sd card to the buffer
+  if (fileEnded) return 0; // if at end return 0
 
-  int start = (-mp3Bytes) & 3;
-  memmove(&sdData[start], mp3Ptr, mp3Bytes);
+  int start = (-mp3Bytes) & 3; // calculates number of bytes needed to align the next data position
+  memmove(&sdData[start], mp3Ptr, mp3Bytes); // moves the remaining mp3 bytes to the beginning of the buffer
   mp3Ptr = &sdData[start];
 
-  UINT want = (SD_BUF_SIZE - start - mp3Bytes) & ~511u;
+  UINT want = (SD_BUF_SIZE - start - mp3Bytes) & ~511u; // checks how much space is left
   UINT got  = 0;
   if (want == 0) return 0;
   if (f_read(&file, mp3Ptr + mp3Bytes, want, &got) != FR_OK) return -1;
@@ -66,6 +80,7 @@ static int read_more(void)
 
 static FRESULT skip_id3_tag(void)
 {
+	// skips the metadata in an mp3 file
   uint8_t h[10];
   UINT got = 0;
   FRESULT res = f_read(&file, h, 10, &got);
@@ -86,7 +101,7 @@ static int decode_next_frame(void)
     if (mp3Bytes < SD_REFILL_BELOW && read_more() < 0) return -1;
     if (mp3Bytes <= 0) return 0;
 
-    int offset = MP3FindSyncWord(mp3Ptr, mp3Bytes);
+    int offset = MP3FindSyncWord(mp3Ptr, mp3Bytes);  // all mp3 frames begin with a synchronization word
     if (offset < 0) {
       if (fileEnded) return 0;
       if (mp3Bytes > 3) { mp3Ptr += mp3Bytes - 3; mp3Bytes = 3; }
@@ -101,6 +116,7 @@ static int decode_next_frame(void)
     if (err == ERR_MP3_NONE) {
       MP3GetLastFrameInfo(decoder, &info);
       int n = info.outputSamps;
+      // because we wanted to play on 2 speakers, we split mono audio
       if (info.nChans == 1) {
         for (int i = n - 1; i >= 0; i--) frame[2 * i] = frame[2 * i + 1] = frame[i];
         n *= 2;
