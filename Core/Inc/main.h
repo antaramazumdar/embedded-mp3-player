@@ -41,7 +41,7 @@ typedef enum { CMD_PLAY, CMD_PAUSE, CMD_NEXT, CMD_PREV, CMD_STOP } player_cmd_t;
 typedef struct { player_cmd_t cmd; uint32_t index; } player_msg_t;
 
 typedef enum { EV_BTN_PLAY, EV_BTN_PREV, EV_BTN_NEXT, EV_BTN_BACK, EV_ENC_SW,
-               EV_PLAYER_READY, EV_PLAYER_STOPPED, EV_PLAYER_ERROR } ui_event_t;
+               EV_PLAYER_READY, EV_PLAYER_STOPPED, EV_PLAYER_ERROR, EV_PLAYER_NO_CARD} ui_event_t;
 
 extern QueueHandle_t uiQ;
 extern QueueHandle_t playerQ;
@@ -86,6 +86,8 @@ void Error_Handler(void);
 #define USART_RX_GPIO_Port GPIOA
 #define DISP_CS_Pin GPIO_PIN_6
 #define DISP_CS_GPIO_Port GPIOA
+#define SD_DETECT_Pin GPIO_PIN_8
+#define SD_DETECT_GPIO_Port GPIOA
 #define DISP_EN_Pin GPIO_PIN_9
 #define DISP_EN_GPIO_Port GPIOA
 #define TMS_Pin GPIO_PIN_13

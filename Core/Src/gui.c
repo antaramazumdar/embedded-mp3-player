@@ -445,6 +445,38 @@ static void DrawMenu(u8g2_t *u8g2, const DisplayState *state)
 }
 
 
+/*
+ * no sd card detected screen
+ */
+
+static void DrawNoCard(u8g2_t *u8g2)
+{
+    u8g2_SetFont(u8g2, u8g2_font_profont29_tr);
+
+    const char *message = "No microsd card detected";
+
+    uint16_t width = u8g2_GetStrWidth(u8g2, message);
+
+    u8g2_DrawStr(
+        u8g2,
+        (LCD_WIDTH - width) / 2,
+        105,
+        message
+    );
+
+    u8g2_SetFont(u8g2, u8g2_font_profont22_tr);
+
+    message = "Insert a microsd to continue";
+
+    width = u8g2_GetStrWidth(u8g2, message);
+
+    u8g2_DrawStr(
+        u8g2,
+        (LCD_WIDTH - width) / 2,
+        140,
+        message
+    );
+}
 
 /*
  * public functions
@@ -510,6 +542,9 @@ void GUIRender(u8g2_t *u8g2, const DisplayState *state)
         DrawMenu(u8g2, state);
         break;
 
+    case GUI_SCREEN_NO_SDCARD:
+    	DrawNoCard(u8g2);
+    	break;
     }
 }
 

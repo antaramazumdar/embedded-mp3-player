@@ -17,6 +17,6 @@
 ../Core/Src/mp3_player.c:300:10:MP3P_GetCurrentIndex	1
 ../Core/Src/mp3_player.c:301:10:MP3P_GetDurationSeconds	1
 ../Core/Src/mp3_player.c:302:10:MP3P_GetElapsedSeconds	2
-../Core/Src/mp3_player.c:310:15:MP3P_PlayFolder	13
-../Core/Src/mp3_player.c:348:10:MP3P_TrackCount	1
-../Core/Src/mp3_player.c:354:5:MP3P_GetTrackPath	1
+../Core/Src/mp3_player.c:310:15:MP3P_PlayFolder	14
+../Core/Src/mp3_player.c:352:10:MP3P_TrackCount	1
+../Core/Src/mp3_player.c:358:5:MP3P_GetTrackPath	1

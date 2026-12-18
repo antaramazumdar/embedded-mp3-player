@@ -50,6 +50,16 @@
 #define ENC_SW          GPIO_PIN_3    /* KY-040 push switch: mute toggle */
 #define VOL_MAX         32            /* 32 steps; each step is 8 of 256 */
 #define VOL_START       8
+
+#define SCROLL_INTERVAL_MS 5
+
+/* Task health bits */
+#define WD_HEALTH_PLAYER   (1U << 0)
+#define WD_HEALTH_UI       (1U << 1)
+#define WD_HEALTH_DISPLAY  (1U << 2)
+#define WD_HEALTH_ALL (WD_HEALTH_PLAYER | WD_HEALTH_UI | WD_HEALTH_DISPLAY)
+
+#define WATCHDOG_CHECK_INTERVAL_MS  500U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -72,11 +82,11 @@ SPI_HandleTypeDef hspi1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 
-/* Definitions for defaultTask */
-osThreadId_t defaultTaskHandle;
-const osThreadAttr_t defaultTask_attributes = {
-  .name = "defaultTask",
-  .stack_size = 128 * 4,
+/* Definitions for WatchdogTask */
+osThreadId_t WatchdogTaskHandle;
+const osThreadAttr_t WatchdogTask_attributes = {
+  .name = "WatchdogTask",
+  .stack_size = 1024 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for PlayerTask */
@@ -93,6 +103,13 @@ const osThreadAttr_t UiTask_attributes = {
   .stack_size = 768 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
+/* Definitions for DisplayTask */
+osThreadId_t DisplayTaskHandle;
+const osThreadAttr_t DisplayTask_attributes = {
+  .name = "DisplayTask",
+  .stack_size = 1024 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
 /* USER CODE BEGIN PV */
 static volatile uint8_t uiPlaying;          /* 1 while a song is playing */
 //static volatile uint8_t evSelect, evPrev, evNext;   /* set by buttons in the list screen */
@@ -100,10 +117,13 @@ static volatile uint8_t uiPlaying;          /* 1 while a song is playing */
 static volatile uint8_t evMute;       /* set by the switch interrupt */
 //static uint8_t  muted;
 //static int32_t  volLevel = VOL_START;
+uint32_t reset_flags_save;
+
 QueueHandle_t uiQ;
 QueueHandle_t playerQ;
 DisplayState display_state;
 SemaphoreHandle_t display_state_mutex;
+EventGroupHandle_t health_event_group = NULL;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -116,9 +136,10 @@ static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_SPI1_Init(void);
 static void MX_IWDG_Init(void);
-void StartDefaultTask(void *argument);
+void StartWatchdogTask(void *argument);
 void StartPlayerTask(void *argument);
 void StartUiTask(void *argument);
+void StartDisplayTask(void *argument);
 
 /* USER CODE BEGIN PFP */
 
@@ -145,7 +166,7 @@ static void sendCmd(player_cmd_t c, uint32_t idx)
 #define MAX_TRACKS  48      /* menu shows the first 48 files */
 #define NAME_LEN    80
 
-TaskHandle_t display_task_handle;
+//TaskHandle_t display_task_handle;
 
 static char        trackName[MAX_TRACKS][NAME_LEN];
 static const char *trackPtr[MAX_TRACKS];
@@ -194,7 +215,7 @@ static void publishDisplay(const ui_view_t *v)
     display_state.is_playing          = v->playing;
     xSemaphoreGive(display_state_mutex);
   }
-  xTaskNotifyGive(display_task_handle);
+  xTaskNotifyGive(DisplayTaskHandle);
 }
 
 /* USER CODE END 0 */
@@ -207,7 +228,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  reset_flags_save = RCC->CSR;
+  __HAL_RCC_CLEAR_RESET_FLAGS();
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -237,17 +259,20 @@ int main(void)
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
   HAL_NVIC_SetPriority(SDIO_IRQn,         6, 0);
-    HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 6, 0);
-    HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 6, 0);
-    HAL_GPIO_WritePin(GPIOA, DISP_EN_Pin, GPIO_PIN_SET);
-    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);
+  HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 6, 0);
+  HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 6, 0);
+  HAL_GPIO_WritePin(GPIOA, DISP_EN_Pin, GPIO_PIN_SET);
+  HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);
 
- Display_Init();
+  Display_Init();
 //Display_SelfTest();
-    display_state_mutex = xSemaphoreCreateMutex();
-    display_state.screen      = GUI_SCREEN_MENU;
-    display_state.menu_items  = trackPtr;
-    display_state.song_artist = "";
+
+  display_state_mutex = xSemaphoreCreateMutex();
+  display_state.screen      = GUI_SCREEN_MENU;
+  display_state.menu_items  = trackPtr;
+  display_state.song_artist = "";
+
+  health_event_group = xEventGroupCreate();
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -271,8 +296,8 @@ int main(void)
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of defaultTask */
-  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+  /* creation of WatchdogTask */
+  WatchdogTaskHandle = osThreadNew(StartWatchdogTask, NULL, &WatchdogTask_attributes);
 
   /* creation of PlayerTask */
   PlayerTaskHandle = osThreadNew(StartPlayerTask, NULL, &PlayerTask_attributes);
@@ -280,8 +305,11 @@ int main(void)
   /* creation of UiTask */
   UiTaskHandle = osThreadNew(StartUiTask, NULL, &UiTask_attributes);
 
+  /* creation of DisplayTask */
+  DisplayTaskHandle = osThreadNew(StartDisplayTask, NULL, &DisplayTask_attributes);
+
   /* USER CODE BEGIN RTOS_THREADS */
-  xTaskCreate(DisplayTask, "Display", 1024, NULL, 24, &display_task_handle);
+//  xTaskCreate(DisplayTask, "Display", 1024, NULL, 24, &display_task_handle);
 
   /* USER CODE END RTOS_THREADS */
 
@@ -686,11 +714,11 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : PA8 */
-  GPIO_InitStruct.Pin = GPIO_PIN_8;
+  /*Configure GPIO pin : SD_DETECT_Pin */
+  GPIO_InitStruct.Pin = SD_DETECT_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+  HAL_GPIO_Init(SD_DETECT_GPIO_Port, &GPIO_InitStruct);
 
   /* EXTI interrupt init*/
   HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0);
@@ -734,6 +762,34 @@ void HAL_GPIO_EXTI_Callback(uint16_t pin)
   portYIELD_FROM_ISR(woken);
 }
 
+
+/*
+ * Initialize the watchdog software subsystem.
+ */
+void Watchdog_Init(void)
+{
+    health_event_group = xEventGroupCreate();
+
+    if (health_event_group == NULL)
+    {
+        Error_Handler();
+    }
+}
+
+
+/*
+ * Called by application tasks after completing
+ * a healthy iteration.
+ */
+void Watchdog_Heartbeat(EventBits_t task_bit)
+{
+    if (health_event_group != NULL)
+    {
+        xEventGroupSetBits(health_event_group, task_bit);
+    }
+}
+
+
 //
 //void MP3P_Tick(void)
 //{
@@ -756,21 +812,72 @@ void HAL_GPIO_EXTI_Callback(uint16_t pin)
 //}
 /* USER CODE END 4 */
 
-/* USER CODE BEGIN Header_StartDefaultTask */
+/* USER CODE BEGIN Header_StartWatchdogTask */
 /**
-  * @brief  Function implementing the defaultTask thread.
+  * @brief  Function implementing the WatchdogTask thread.
   * @param  argument: Not used
   * @retval None
   */
-/* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void *argument)
+/* USER CODE END Header_StartWatchdogTask */
+void StartWatchdogTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
+	/*
+	 * Allow application tasks to begin running and
+	 * report their initial health.
+	 */
+	vTaskDelay(pdMS_TO_TICKS(1000U));
+
+	TickType_t last_wake_time = xTaskGetTickCount();
+
+	for (;;)
+	{
+		/*
+		 * Run the health check every 500 ms.
+		 */
+		vTaskDelayUntil(
+			&last_wake_time,
+			pdMS_TO_TICKS(WATCHDOG_CHECK_INTERVAL_MS)
+		);
+
+		/*
+		 * Retrieve and clear the health bits.
+		 *
+		 * A bit indicates that its corresponding
+		 * task reported healthy during this interval.
+		 */
+		EventBits_t health = xEventGroupWaitBits(
+			health_event_group,
+			WD_HEALTH_ALL,
+			pdTRUE,     // Clear bits when returned
+			pdFALSE,    // Wait for any bit, not all
+			0           // Do not block
+		);
+
+		/*
+		 * Only refresh IWDG if every application
+		 * task reported healthy.
+		 */
+		if ((health & WD_HEALTH_ALL) == WD_HEALTH_ALL)
+		{
+			HAL_IWDG_Refresh(&hiwdg);
+		}
+		else
+		{
+			/*
+			 * At least one task failed to report
+			 * healthy progress.
+			 *
+			 * Do not refresh IWDG.
+			 * The hardware watchdog will reset
+			 * the processor automatically.
+			 */
+			for (;;)
+			{
+				vTaskDelay(portMAX_DELAY);
+			}
+		}
+	}
   /* USER CODE END 5 */
 }
 
@@ -787,21 +894,115 @@ void StartPlayerTask(void *argument)
 	  ui_event_t ev;
 	  player_msg_t m;
 
-	  if (f_mount(&SDFatFS, (TCHAR const *)SDPath, 1) != FR_OK || MP3P_Init() != MP3P_OK) {
-	    ev = EV_PLAYER_ERROR;
-	    xQueueSend(uiQ, &ev, portMAX_DELAY);
-	    vTaskSuspend(NULL);
-	  }
-	  ev = EV_PLAYER_READY;
-	  xQueueSend(uiQ, &ev, portMAX_DELAY);
+	  uint8_t card_ready = 0;
 
 	  for (;;) {
-	    if (xQueueReceive(playerQ, &m, portMAX_DELAY) == pdTRUE && m.cmd == CMD_PLAY) {
+		  /* Check whether an SD card is inserted. */
+		  GPIO_PinState detect =
+			  HAL_GPIO_ReadPin(SD_DETECT_GPIO_Port, SD_DETECT_Pin);
+
+		  /* Card removed. */
+		  if (detect == GPIO_PIN_RESET)
+		  {
+			  if (card_ready)
+			  {
+				  card_ready = 0;
+
+				  f_mount(NULL, SDPath, 0);
+
+				  ev = EV_PLAYER_NO_CARD;
+				  xQueueSend(uiQ, &ev, portMAX_DELAY);
+			  }
+
+			  vTaskDelay(pdMS_TO_TICKS(100));
+			  Watchdog_Heartbeat(WD_HEALTH_PLAYER);
+			  continue;
+		  }
+
+		  /* Card inserted: attempt to mount it. */
+		  if (!card_ready)
+		  {
+			  FRESULT fr = f_mount(&SDFatFS, SDPath, 1);
+
+			  if (fr == FR_OK && MP3P_Init() == MP3P_OK)
+			  {
+				  card_ready = 1;
+
+				  ev = EV_PLAYER_READY;
+				  xQueueSend(uiQ, &ev, portMAX_DELAY);
+			  }
+			  else
+			  {
+				  vTaskDelay(pdMS_TO_TICKS(250));
+				  Watchdog_Heartbeat(WD_HEALTH_PLAYER);
+				  continue;
+			  }
+		  }
+
+		  /* Process playback commands only when the card is ready. */
+		  if (xQueueReceive(playerQ, &m, pdMS_TO_TICKS(100)) == pdTRUE)
+		  {
+			  if (m.cmd == CMD_PLAY)
+			  {
+				  xQueueReset(playerQ);
+
+				  mp3p_result_t result =
+					  MP3P_PlayFolder(SDPath, m.index, 1);
+
+				  switch (result)
+				  {
+					  case MP3P_STOPPED:
+					  case MP3P_SKIPPED:
+						  ev = EV_PLAYER_STOPPED;
+						  break;
+
+					  case MP3P_ERR_READ:
+					  case MP3P_ERR_OPEN:
+						  ev = EV_PLAYER_NO_CARD;
+						  card_ready = 0;
+						  break;
+
+					  default:
+						  ev = EV_PLAYER_ERROR;
+						  break;
+				  }
+
+				  xQueueSend(uiQ, &ev, portMAX_DELAY);
+			  }
+		  }
+
+	    if (xQueueReceive(playerQ, &m, 200) == pdTRUE && m.cmd == CMD_PLAY) {
 	      xQueueReset(playerQ);                     /* drop commands sent before this song */
-	      MP3P_PlayFolder(SDPath, m.index, 1);      /* returns on CMD_STOP */
-	      ev = EV_PLAYER_STOPPED;
+
+//	      MP3P_PlayFolder(SDPath, m.index, 1);      /* returns on CMD_STOP */
+//	      ev = EV_PLAYER_STOPPED;
+//	      xQueueSend(uiQ, &ev, portMAX_DELAY);
+
+	      mp3p_result_t result;
+
+	      result = MP3P_PlayFolder(SDPath, m.index, 1);
+
+	      switch (result)
+	      {
+	          case MP3P_STOPPED:
+	          case MP3P_SKIPPED:
+	              ev = EV_PLAYER_STOPPED;
+	              break;
+
+	          case MP3P_ERR_READ:
+	          case MP3P_ERR_OPEN:
+	              ev = EV_PLAYER_NO_CARD;
+	              break;
+
+	          default:
+	              ev = EV_PLAYER_ERROR;
+	              break;
+	      }
+
 	      xQueueSend(uiQ, &ev, portMAX_DELAY);
 	    }
+
+	    Watchdog_Heartbeat(WD_HEALTH_PLAYER);
 	  }
   /* USER CODE END StartPlayerTask */
 }
@@ -821,6 +1022,8 @@ void StartUiTask(void *argument)
   uint8_t playing = 0, paused = 0, muted = 0;
   int32_t volLevel = VOL_START;
   ui_view_t last;
+  uint8_t card_present = 0;
+
   memset(&last, 0, sizeof last);
 
   HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
@@ -828,98 +1031,185 @@ void StartUiTask(void *argument)
   MP3P_SetVolume(VOL_START * 8);
 
   for (;;) {
-    if (xQueueReceive(uiQ, &ev, pdMS_TO_TICKS(100)) == pdTRUE) {
-      switch (ev) {
+	if (xQueueReceive(uiQ, &ev, pdMS_TO_TICKS(200)) == pdTRUE) {
+	  switch (ev) {
 
-        case EV_PLAYER_READY:
-          loadTrackList();
-          cursor = 0;
-          printf("Song list (%lu files)\r\n", (unsigned long)trackTotal);
-          break;
+		case EV_PLAYER_READY:
+		  card_present = 1;
+		  loadTrackList();
+		  cursor = 0;
+		  printf("Song list (%lu files)\r\n", (unsigned long)trackTotal);
+		  break;
 
-        case EV_BTN_PLAY:
-          if (trackTotal == 0) break;
-          if (!playing) {
-            playIdx = cursor;
-            sendCmd(CMD_PLAY, cursor);
-            playing = 1;
-            paused  = 0;
-          } else {
-            sendCmd(CMD_PAUSE, 0);
-            paused = !paused;
-          }
-          break;
+		case EV_BTN_PLAY:
+		  if (trackTotal == 0) break;
+		  if (!playing) {
+			playIdx = cursor;
+			sendCmd(CMD_PLAY, cursor);
+			playing = 1;
+			paused  = 0;
+		  } else {
+			sendCmd(CMD_PAUSE, 0);
+			paused = !paused;
+		  }
+		  break;
 
-        case EV_BTN_PREV:
-          if (playing) sendCmd(CMD_PREV, 0);
-          else if (trackTotal) cursor = (cursor == 0) ? trackTotal - 1 : cursor - 1;
-          break;
+		case EV_BTN_PREV:
+		  if (playing) sendCmd(CMD_PREV, 0);
+		  else if (trackTotal) cursor = (cursor == 0) ? trackTotal - 1 : cursor - 1;
+		  break;
 
-        case EV_BTN_NEXT:
-          if (playing) sendCmd(CMD_NEXT, 0);
-          else if (trackTotal) cursor = (cursor + 1) % trackTotal;
-          break;
+		case EV_BTN_NEXT:
+		  if (playing) sendCmd(CMD_NEXT, 0);
+		  else if (trackTotal) cursor = (cursor + 1) % trackTotal;
+		  break;
 
-        case EV_BTN_BACK:
-          if (playing) sendCmd(CMD_STOP, 0);
-          break;
+		case EV_BTN_BACK:
+		  if (playing) sendCmd(CMD_STOP, 0);
+		  break;
 
-        case EV_ENC_SW:
-          muted = !muted;
-          MP3P_SetVolume(muted ? 0 : volLevel * 8);
-          printf(muted ? "Muted\r\n" : "Unmuted\r\n");
-          break;
+		case EV_ENC_SW:
+		  muted = !muted;
+		  MP3P_SetVolume(muted ? 0 : volLevel * 8);
+		  printf(muted ? "Muted\r\n" : "Unmuted\r\n");
+		  break;
 
-        case EV_PLAYER_STOPPED:
-          playing = 0;
-          paused  = 0;
-          loadTrackList();                       /* player is idle, card is free */
-          cursor = (playIdx < trackTotal) ? playIdx : 0;
-          printf("Back to song list\r\n");
-          break;
+		case EV_PLAYER_STOPPED:
+		  playing = 0;
+		  paused  = 0;
+		  if (card_present)
+		  {
+			  loadTrackList();                       /* player is idle, card is free */
+			  cursor = (playIdx < trackTotal) ? playIdx : 0;
+		  }
+		  printf("Back to song list\r\n");
+		  break;
 
-        case EV_PLAYER_ERROR:
-          printf("SD card or decoder error\r\n");
-          break;
-      }
-    }
+		case EV_PLAYER_NO_CARD:
+			card_present = 0;
 
-    /* Encoder: volume */
-    int32_t level = (int32_t)__HAL_TIM_GET_COUNTER(&htim2) >> 2;
-    if (level < 0 || level > VOL_MAX) {
-      level = (level < 0) ? 0 : VOL_MAX;
-      __HAL_TIM_SET_COUNTER(&htim2, level * 4);
-    }
-    if (level != volLevel) {
-      volLevel = level;
-      if (!muted) MP3P_SetVolume(volLevel * 8);
-      printf("Volume %ld\r\n", (long)volLevel);
-    }
+			playing = 0;
+			paused = 0;
 
-    /* Build the view from real player values; push only when it changed */
-    if (playing) {
-      playIdx = MP3P_GetCurrentIndex();
-    }
+			trackTotal = 0;
+			cursor = 0;
 
-    ui_view_t v;
-    memset(&v, 0, sizeof v);
-    v.screen  = playing ? GUI_SCREEN_PLAYBACK : GUI_SCREEN_MENU;
-    v.count   = (uint16_t)trackTotal;
-    v.sel     = (uint16_t)cursor;
-    v.idx     = (uint16_t)playIdx;
-    v.vol     = muted ? 0 : (uint8_t)volLevel;
-    v.playing = (playing && !paused);
-    if (playing) {
-      v.elapsed = MP3P_GetElapsedSeconds();
-      v.dur     = MP3P_GetDurationSeconds();
-    }
+			printf("SD card removed or unavailable\r\n");
 
-    if (memcmp(&v, &last, sizeof v) != 0) {
-      last = v;
-      publishDisplay(&v);
-    }
+			break;
+
+
+		case EV_PLAYER_ERROR:
+		  printf("SD card or decoder error\r\n");
+		  break;
+	  }
+	}
+
+	/* Encoder: volume */
+	int32_t level = (int32_t)__HAL_TIM_GET_COUNTER(&htim2) >> 2;
+	if (level < 0 || level > VOL_MAX) {
+	  level = (level < 0) ? 0 : VOL_MAX;
+	  __HAL_TIM_SET_COUNTER(&htim2, level * 4);
+	}
+	if (level != volLevel) {
+	  volLevel = level;
+	  if (!muted) MP3P_SetVolume(volLevel * 8);
+	  printf("Volume %ld\r\n", (long)volLevel);
+	}
+
+	/* Build the view from real player values; push only when it changed */
+	if (playing) {
+	  playIdx = MP3P_GetCurrentIndex();
+	}
+
+	ui_view_t v;
+	memset(&v, 0, sizeof v);
+	if (!card_present)
+	{
+	    v.screen = GUI_SCREEN_NO_SDCARD;
+	}
+	else
+	{
+	    v.screen = playing ? GUI_SCREEN_PLAYBACK : GUI_SCREEN_MENU;
+	}
+	v.count   = (uint16_t)trackTotal;
+	v.sel     = (uint16_t)cursor;
+	v.idx     = (uint16_t)playIdx;
+	v.vol     = muted ? 0 : (uint8_t)volLevel;
+	v.playing = (playing && !paused);
+	if (playing) {
+	  v.elapsed = MP3P_GetElapsedSeconds();
+	  v.dur     = MP3P_GetDurationSeconds();
+	}
+
+	if (memcmp(&v, &last, sizeof v) != 0) {
+	  last = v;
+	  publishDisplay(&v);
+	}
+
+	Watchdog_Heartbeat(WD_HEALTH_UI);
   }
   /* USER CODE END StartUiTask */
+}
+
+/* USER CODE BEGIN Header_StartDisplayTask */
+/**
+* @brief Function implementing the DisplayTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartDisplayTask */
+void StartDisplayTask(void *argument)
+{
+  /* USER CODE BEGIN StartDisplayTask */
+
+	/*
+	 * schedules display updates based on user controls or scrolling text.
+	 */
+
+	/*
+	 * idea is to copy the display state in a "snapshot" and release mutex
+	 * immediately so other tasks aren't waiting to access display state
+	 */
+	DisplayState state_snapshot;
+
+	/*
+	 * save initial display state and release mutex
+	 */
+	if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
+		state_snapshot = display_state;
+		xSemaphoreGive(display_state_mutex);
+	}
+
+	Display_Render(&state_snapshot);
+
+	for (;;) {
+		/*
+		 * if there is scrolling text on screen, refresh every scroll interval
+		 * otherwise wait for a task notification
+		 */
+		TickType_t wait_time = GUI_IsScrolling() ? pdMS_TO_TICKS(SCROLL_INTERVAL_MS) : pdMS_TO_TICKS(200);
+		uint32_t notifications = ulTaskNotifyTake(pdTRUE, wait_time);
+
+		/*
+		 * if task notification wait time has expired / a task notification
+		 * arrived the task notification value will clear to 0
+		 */
+		if (notifications == 0) {
+			GUI_AdvanceAnimations(); // scroll any text that needs scrolling
+		}
+
+		// save the snapshot and release mutex
+		if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
+			state_snapshot = display_state;
+			xSemaphoreGive(display_state_mutex);
+		}
+
+		Display_Render(&state_snapshot);
+
+		Watchdog_Heartbeat(WD_HEALTH_DISPLAY);
+	}
+  /* USER CODE END StartDisplayTask */
 }
 
 /**

@@ -336,7 +336,11 @@ mp3p_result_t MP3P_PlayFolder(const TCHAR *dir, uint32_t startIndex, uint8_t loo
 
   int index = (int)startIndex;
   while (1) {
-    if (stopRequested) return MP3P_STOPPED;
+    if (HAL_GPIO_ReadPin(SD_DETECT_GPIO_Port, SD_DETECT_Pin) == GPIO_PIN_RESET) {
+    	return MP3P_ERR_READ;
+	}
+
+	if (stopRequested) return MP3P_STOPPED;
 
     if (index >= total) {
       if (!loop) return MP3P_OK;

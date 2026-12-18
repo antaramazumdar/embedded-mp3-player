@@ -36,4 +36,5 @@ Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F \
 Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang \
 Middlewares/Third_Party/Helix \
 Middlewares/Third_Party/Helix/real \
+Middlewares/Third_Party/Helix/testwrap \
 

@@ -26,9 +26,7 @@ uint8_t	BSP_PlatformIsDetected(void) {
         status = SD_NOT_PRESENT;
     }
     /* USER CODE BEGIN 1 */
-    /* Adafruit #4682: DET is HIGH when a card is inserted */
-    status = (HAL_GPIO_ReadPin(SD_DETECT_GPIO_PORT, SD_DETECT_PIN) == GPIO_PIN_SET)
-             ? SD_PRESENT : SD_NOT_PRESENT;
+    /* user code can be inserted here */
     /* USER CODE END 1 */
     return status;
 }

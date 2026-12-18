@@ -20,7 +20,8 @@
  */
 typedef enum {
     GUI_SCREEN_PLAYBACK,
-    GUI_SCREEN_MENU
+    GUI_SCREEN_MENU,
+	GUI_SCREEN_NO_SDCARD
 } GUIScreen;
 
 

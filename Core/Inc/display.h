@@ -2,8 +2,7 @@
  * display.h
  *
  * Handles high-level display operations like running the hardware startup
- * routine and sending the framebuffer. Contains the FreeRTOS display task
- * which schedules display updates based on user controls or scrolling text.
+ * routine and sending the framebuffer.
  */
 
 #ifndef INC_DISPLAY_H_
@@ -21,11 +20,6 @@ void Display_Init(void);
  */
 void Display_Render(const DisplayState *state);
 
-/*
- * render to the display when user control sends a task notification
- * or scrolling update is scheduled
- */
-void DisplayTask(void *argument);
 
 
 #endif /* INC_DISPLAY_H_ */

@@ -2,8 +2,7 @@
  * display.c
  *
  * Handles high-level display operations like running the hardware startup
- * routine and sending the framebuffer. Contains the FreeRTOS display task
- * which schedules display updates based on user controls or scrolling text.
+ * routine and sending the framebuffer.
  */
 
 
@@ -16,8 +15,6 @@
 
 #define LCD_WIDTH 400
 #define LCD_HEIGHT 240
-#define SCROLL_INTERVAL_MS 5
-
 
 /*
  * display driver instance
@@ -78,51 +75,5 @@ void Display_Render(const DisplayState *state)
 
     GUIRender(&u8g2, state);
     u8g2_SendBuffer(&u8g2);
-}
-
-
-void DisplayTask(void *argument)
-{
-
-	/*
-	 * idea is to copy the display state in a "snapshot" and release mutex
-	 * immediately so other tasks aren't waiting to access display state
-	 */
-    DisplayState state_snapshot;
-
-    /*
-     * save initial display state and release mutex
-     */
-    if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
-        state_snapshot = display_state;
-        xSemaphoreGive(display_state_mutex);
-    }
-
-    Display_Render(&state_snapshot);
-
-    for (;;) {
-    	/*
-    	 * if there is scrolling text on screen, refresh every scroll interval
-    	 * otherwise wait for a task notification
-    	 */
-    	TickType_t wait_time = GUI_IsScrolling() ? pdMS_TO_TICKS(SCROLL_INTERVAL_MS) : pdMS_TO_TICKS(portMAX_DELAY);
-        uint32_t notifications = ulTaskNotifyTake(pdTRUE, wait_time);
-
-        /*
-         * if task notification wait time has expired / a task notification
-         * arrived the task notification value will clear to 0
-         */
-        if (notifications == 0) {
-            GUI_AdvanceAnimations(); // scroll any text that needs scrolling
-        }
-
-        // save the snapshot and release mutex
-        if (xSemaphoreTake(display_state_mutex, portMAX_DELAY) == pdTRUE) {
-            state_snapshot = display_state;
-            xSemaphoreGive(display_state_mutex);
-        }
-
-        Display_Render(&state_snapshot);
-    }
 }
 

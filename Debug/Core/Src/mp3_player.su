@@ -18,5 +18,5 @@
 ../Core/Src/mp3_player.c:301:10:MP3P_GetDurationSeconds	4	static
 ../Core/Src/mp3_player.c:302:10:MP3P_GetElapsedSeconds	4	static
 ../Core/Src/mp3_player.c:310:15:MP3P_PlayFolder	40	static
-../Core/Src/mp3_player.c:348:10:MP3P_TrackCount	24	static
-../Core/Src/mp3_player.c:354:5:MP3P_GetTrackPath	24	static
+../Core/Src/mp3_player.c:352:10:MP3P_TrackCount	24	static
+../Core/Src/mp3_player.c:358:5:MP3P_GetTrackPath	24	static
