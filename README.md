@@ -8,13 +8,34 @@ See it here - https://youtu.be/gT_8NjtKBBQ
 
 ## Architecture Overview
 
-The firmware is managed using FreeRTOS and enforces strict single-task ownership. Every hardware peripheral, buffer, and mutable state belongs to exactly one task. Tasks communicate only through queues, task notifications, and one mutex-protected display struct.
+The firmware is organized around FreeRTOS and follows a **strict single-task ownership model**. Each hardware peripheral, buffer, and mutable application state has one designated owner. This prevents concurrent access to shared resources and minimizes the need for synchronization.
 
-| Owner | Owns | Exclusive Access To |
+Tasks communicate through FreeRTOS queues, task notifications, and a mutex-protected display state structure. Hardware peripherals and their associated resources are accessed exclusively by their owning tasks.
+
+| Owner | Responsibilities | Exclusive Access To |
 | :--- | :--- | :--- |
-| **`PlayerTask`** | SD card/FatFS (during playback), Helix decoder, I2S2 + DMA, `audio[]`, `sdData[]` | I2S registers, `file`, decoder state |
-| **`UiTask`** | Button events, rotary encoder (`TIM2`), menu/playback FSM, `trackName[]` | Cursor, playing/stopping flags |
-| **`DisplayTask`** | `SPI1`, `u8g2` frame buffer (12 KB), `gui.c` scroll state | `u8g2`, `TextWidget`s |
+| **`PlayerTask`** | SD card and FatFs operations, Helix MP3 decoding, and audio streaming | I2S2 and DMA, `file`, decoder state, `audio[]`, `sdData[]` |
+| **`UiTask`** | Button event handling, rotary encoder input (`TIM2`), menu and playback state machine, and track-list management | Cursor position, playback control flags, `trackName[]` |
+| **`DisplayTask`** | Display rendering, U8g2 graphics operations, and scrolling animations | SPI1, U8g2 instance and framebuffer (12 KB), `TextWidget` instances, GUI animation state |
+| **`WatchdogTask`** | System health supervision and hardware watchdog management | IWDG refresh operation and task health monitoring |
+
+### Inter-Task Communication
+
+- **Player ↔ UI:** Queues communicate playback commands and player status events.
+- **UI → Display:** The UI publishes display updates through a shared `DisplayState` structure protected by a mutex. The display task is notified when an update is available.
+- **Player → UI:** Playback status, track information, and SD card events are communicated through the UI event queue.
+- **Application Tasks → Watchdog:** Heartbeat signals indicate that critical tasks are making expected progress. The watchdog supervisor refreshes the hardware IWDG only when the required health checks pass.
+
+### Resource Ownership
+
+The single-task ownership model means that tasks do not directly manipulate another task's resources. For example:
+
+- `UiTask` never calls U8g2 functions or accesses the SPI peripheral.
+- `DisplayTask` receives a snapshot of `DisplayState` rather than directly modifying UI state.
+- `PlayerTask` exclusively manages FatFs operations, decoder state, and audio DMA.
+- `WatchdogTask` monitors application health without directly controlling application peripherals.
+
+This separation reduces race conditions, simplifies debugging, and makes the firmware easier to extend.
 
 ### Task Priorities & Stack Sizes
 
@@ -25,7 +46,7 @@ Priorities follow real-time deadlines—the tightest deadline gets the highest p
 | `PlayerTask` | AboveNormal (32) | 8 KB | `playerQ`, DMA notify (5 ms timeout) | Mounts SD, decodes MP3s, feeds 26 ms audio half-buffers |
 | `UiTask` | Normal (24) | 3 KB | `uiQ`, 100 ms timeout | Handles buttons, polls encoder, publishes view changes |
 | `DisplayTask` | 2 (raw) | 4 KB | Notify, 5 ms scroll timeout | Copies `DisplayState` under lock, runs blocking SPI (~75 ms/frame) |
-| `defaultTask` | Normal (24) | 512 B | `osDelay(1)` | CubeMX placeholder (safe to remove) |
+| `WatchdogTask` | Normal (24) | 512 B | Periodic (500 ms) | Supervises task health and refreshes the hardware IWDG when all critical tasks report healthy operation |
 
 ### Controls
 
@@ -87,7 +108,7 @@ We ran into some CubeMX setup errors when trying to set up 4-bit SDIO wide bus f
 
 The audio decoding also proved to be a significant challenge. There were not many available resources in the specific architecture we wanted to use. We found the [libhelix-mp3](https://github.com/ultraembedded/libhelix-mp3) library that contained mp3 decoding. However, integrating this was a challenge, the `assembly.h` file contained a lot of functions that were incompatible and worked only with ARM architecture. We used Claude to debug this, and implemented the suggested fix of defining the decoder's math helpers (MULSHIFT32, MADD64, CLZ, …) in plain C, and changing the optimization of the comipler to -O2, so that GCC turns them into single Cortex-M4 instructions like SMULL, SMLAL and CLZ.
 
-TAN TO ADD DISPLAY SPECIFIC ISSUES HERE
+Interfacing with the display in the first place was also challenging. Documentation for the display's flex cable was poorly made, with the pinout direction indicator being barely legible, so at first the display wiring was inverted. Additionally chosen monochrome display driver was written for Arduino, and had to be manually ported to STM32 HAL.
 
 When integrating, the first challenge we ran into was a mismatch on the SPI1 clock which was initialized at 45 MHz, but resulted in salt and pepper noise on the display which runs at 1.4 MHz. After we solved this issue, we still got a plain black screen on our display. (ADD MORE HERE)
 
