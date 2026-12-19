@@ -110,7 +110,7 @@ The audio decoding also proved to be a significant challenge. There were not man
 
 Interfacing with the display in the first place was also challenging. Documentation for the display's flex cable was poorly made, with the pinout direction indicator being barely legible, so at first the display wiring was inverted. Additionally chosen monochrome display driver was written for Arduino, and had to be manually ported to STM32 HAL.
 
-When integrating, the first challenge we ran into was a mismatch on the SPI1 clock which was initialized at 45 MHz, but resulted in salt and pepper noise on the display which runs at 1.4 MHz. After we solved this issue, we still got a plain black screen on our display. (ADD MORE HERE)
+When integrating, the first challenge we ran into was a mismatch on the SPI1 clock which was initialized at 45 MHz, but resulted in salt and pepper noise on the display which runs at 1.4 MHz. After we solved this issue, we still got a plain black screen on our display. This turned out to be an issue with differing CubeMX setups - the BSP selection on one of our CubeMX environments had created a pin conflict with the SPI1 peripheral to the display.
 
 ## AI Usage
 Since this project required a lot of interfacing with various external libraries and specfic software for both the audio decoding and the display, Claude and ChatGPT were used extensively for drafting code, debugging and large scale edits. 
